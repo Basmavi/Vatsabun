@@ -1,24 +1,85 @@
 name: APK Derle
 on:
-  workflow_dispatch:
-    inputs:
-      server_url:
-        description: "Render adresi (https://...onrender.com)"
-        required: true
+workflow_dispatch:
+inputs:
+server_url:
+description: "Render adresi (https://...onrender.com)"
+required: true
+type: string
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: unzip -o vatsabun.zip
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '17' }
-      - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: '8.7' }
-      - run: gradle -p android assembleDebug "-PserverUrl=$SERVER_URL"
-        env:
-          SERVER_URL: ${{ inputs.server_url }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: vatsabun-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+build:
+runs-on: ubuntu-latest
+timeout-minutes: 30
+steps:
+# 1. Depodaki kodları ve zip dosyasını al
+- name: Kodu al
+uses: actions/checkout@v4
+# 2. vatsabun.zip dosyasını aç ve Android proje dizinini (settings.gradle / settings.gradle.kts) otomatik bul
+- name: Projeyi bul ve zip'i aç
+run: |
+if [ -f "vatsabun.zip" ]; then
+mkdir -p proj
+unzip -q -o vatsabun.zip -d proj
+else
+echo "Hata: Depoda vatsabun.zip bulunamadı!"
+exit 1
+fi
+# Hem .kts hem de normal gradle dosyalarını ara
+GRADLE_FILE=$(find proj -maxdepth 4 ( -name "settings.gradle.kts" -o -name "settings.gradle" ) | head -1)
+if [ -z "$GRADLE_FILE" ]; then
+echo "Hata: Zip içinde Android projesi (settings.gradle) bulunamadı!"
+ls -la proj
+exit 1
+fi
+P=$(dirname "$GRADLE_FILE")
+echo "Bulunan Proje Klasörü: $P"
+ls -la "$P"
+echo "PROJ=$P" >> "$GITHUB_ENV"
+# 3. Java 17 Kurulumu
+- name: JDK 17 kur
+uses: actions/setup-java@v4
+with:
+distribution: temurin
+java-version: '17'
+# 4. Gradle Kurulumu
+- name: Gradle kur
+uses: gradle/actions/setup-gradle@v4
+with:
+gradle-version: '8.7'
+# 5. Girilen serverUrl parametresi ile Debug APK derle
+- name: APK derle
+env:
+SERVER_URL: ${{ inputs.server_url }}
+run: |
+set -o pipefail
+echo "Kullanılan Sunucu Adresi: $SERVER_URL"
+gradle -p "$PROJ" assembleDebug -PserverUrl="$SERVER_URL" --console=plain --no-daemon 2>&1 | tee build.log
+# 6. Derleme başarısız olursa hataları GitHub ekranında özetle
+- name: Hataları özetle
+if: failure()
+run: |
+grep -E "^e: |FAILURE:|Exception" build.log | head -30 > hatalar.txt || true
+echo "===== DERLEME HATALARI ====="
+cat hatalar.txt
+{
+echo '### APK Derleme Hataları'
+echo '' cat hatalar.txt echo ''
+} >> "$GITHUB_STEP_SUMMARY"
+# 7. Oluşan APK dosyasını bul ve düzenli bir klasöre kopyala
+- name: APK adını düzenle
+run: |
+mkdir -p out
+APK_PATH=$(find "$PROJ" -path "/outputs/apk/debug/.apk" | head -1)
+if [ -z "$APK_PATH" ]; then
+echo "Hata: Oluşturulan APK dosyası bulunamadı!"
+exit 1
+fi
+cp "$APK_PATH" out/vatsabun-debug.apk
+ls -lh out
+# 8. APK dosyasını indirilebilir artifact olarak yükle
+- name: APK'yı yükle
+uses: actions/upload-artifact@v4
+with:
+name: vatsabun-apk
+path: out/vatsabun-debug.apk
+if-no-files-found: error
