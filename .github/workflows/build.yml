@@ -1,78 +1,18 @@
 name: APK Derle
-
-on:
-  push:
-    branches: [main, master]
-  workflow_dispatch:
-    inputs:
-      server_url:
-        description: "Render adresi (https://...onrender.com)"
-        required: false
-
-permissions:
-  contents: read
-
+on: [push, workflow_dispatch]
 jobs:
   build:
-    name: Vatsabun APK
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      SERVER_URL: ${{ inputs.server_url || vars.SERVER_URL }}
-
     steps:
-      - name: Depoyu indir
-        uses: actions/checkout@v4
-
-      - name: Render adresini kontrol et
-        run: |
-          if [[ "$SERVER_URL" != https://* ]]; then
-            echo "::error::SERVER_URL yok. Settings > Secrets and variables > Actions > Variables kısmına https:// ile başlayan Render adresini ekle."
-            exit 1
-          fi
-
-      - name: Zip dosyasını bul ve aç
-        run: |
-          ZIP=$(find . -maxdepth 2 -iname '*.zip' | head -n 1)
-          if [ -z "$ZIP" ]; then
-            echo "::error::Depoda .zip dosyası yok"
-            exit 1
-          fi
-          echo "Açılıyor: $ZIP"
-          unzip -o "$ZIP" -d work
-          SETTINGS=$(find work -name settings.gradle | head -n 1)
-          if [ -z "$SETTINGS" ]; then
-            echo "::error::Zip içinde android/settings.gradle yok"
-            exit 1
-          fi
-          echo "PROJECT_DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
-
-      - name: Java 17 kur
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 20}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - run: npm install
+      - run: npx cap add android && npx cap sync android
+      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
         with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Android SDK kur
-        uses: android-actions/setup-android@v3
-
-      - name: SDK paketlerini kur
-        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
-
-      - name: Gradle kur
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
-
-      - name: APK derle
-        run: gradle -p "$PROJECT_DIR" assembleDebug "-PserverUrl=$SERVER_URL" --stacktrace
-
-      - name: APK adını düzenle
-        run: cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" vatsabun.apk
-
-      - name: APK yükle
-        uses: actions/upload-artifact@v4
-        with:
-          name: vatsabun-apk
-          path: vatsabun.apk
-          if-no-files-found: error
+          name: VatsaBun-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
