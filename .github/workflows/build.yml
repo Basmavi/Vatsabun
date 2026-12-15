@@ -1,79 +1,91 @@
 name: APK Derle
+
 on:
-push:
-branches: [ main, master ]
-workflow_dispatch:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
 permissions:
-contents: write
+  contents: write
+
 jobs:
-build:
-runs-on: ubuntu-latest
-timeout-minutes: 30
-steps:
-- name: Kodu al
-uses: actions/checkout@v4
-- name: Projeyi bul (gerekirse zip'i aç)
-run: |
-if [ -f package.json ]; then
-P="."
-elif [ -f vatsabun/package.json ]; then
-P="vatsabun"
-else
-Z=$(ls .zip 2>/dev/null | head -1)
-if [ -z "Z" ]; then echo "Depoda ne package.json ne de .zip var"; exit 1; fi
-mkdir -p proj
-unzip -q -o "$Z" -d proj
-P=$(dirname "(find proj -name package.json ! -path "/server/*" | head -1)")
-fi
-echo "Proje klasörü: $P"
-ls "$P"
-echo "PROJ=$P" >> "$GITHUB_ENV"
-- name: Node.js kur
-uses: actions/setup-node@v4
-with:
-node-version: 20
-- name: JDK 17 kur
-uses: actions/setup-java@v4
-with:
-distribution: temurin
-java-version: 17
-- name: Bağımlılıkları kur ve Android APK derle
-run: |
-cd "$PROJ"
-npm install
-npx cap add android
-npx cap sync android
-cd android
-chmod +x gradlew
-./gradlew assembleDebug
-- name: APK adını düzenle
-run: |
-mkdir -p out
-cp "$PROJ"/android/app/build/outputs/apk/debug/*.apk out/VatsaBun.apk
-ls -lh out
-- name: APK'yı yükle
-uses: actions/upload-artifact@v4
-with:
-name: VatsaBun-apk
-path: out/VatsaBun.apk
-if-no-files-found: error
-- name: Sürüm notlarını hazırla
-run: |
-{
-if [ -f "PROJ/RELEASE_NOTES.md" ]; then
-cat "$PROJ/RELEASE_NOTES.md"
-else
-echo "VatsaBun"
-fi
-echo
-echo "---"
-echo "Build #${{ github.run_number }} ·{GITHUB_SHA::7}"
-} > release-body.md
-- name: Sürüm olarak yayınla
-uses: softprops/action-gh-release@v2
-with:
-tag_name: v${{ github.run_number }}
-name: Sürüm ${{ github.run_number }}
-body_path: release-body.md
-files: out/VatsaBun.apk
-make_latest: true
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Kodu al
+        uses: actions/checkout@v4
+
+      - name: Projeyi bul (gerekirse zip'i aç)
+        run: |
+          if [ -f package.json ]; then
+            P="."
+          elif [ -f vatsabun/package.json ]; then
+            P="vatsabun"
+          else
+            Z=$(ls *.zip 2>/dev/null | head -1)
+            if [ -z "$Z" ]; then echo "Depoda ne package.json ne de .zip var"; exit 1; fi
+            mkdir -p proj
+            unzip -q -o "$Z" -d proj
+            P=$(dirname "$(find proj -name package.json ! -path "*/server/*" | head -1)")
+          fi
+          echo "Proje klasörü: $P"
+          ls "$P"
+          echo "PROJ=$P" >> "$GITHUB_ENV"
+
+      - name: Node.js kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: JDK 17 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Bağımlılıkları kur ve Android APK derle
+        run: |
+          cd "$PROJ"
+          npm install
+          npx cap add android
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: APK adını düzenle
+        run: |
+          mkdir -p out
+          cp "$PROJ"/android/app/build/outputs/apk/debug/*.apk out/VatsaBun.apk
+          ls -lh out
+
+      - name: APK'yı yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: VatsaBun-apk
+          path: out/VatsaBun.apk
+          if-no-files-found: error
+
+      - name: Sürüm notlarını hazırla
+        run: |
+          {
+            if [ -f "$PROJ/RELEASE_NOTES.md" ]; then
+              cat "$PROJ/RELEASE_NOTES.md"
+            else
+              echo "VatsaBun"
+            fi
+            echo
+            echo "---"
+            echo "Build #${{ github.run_number }} · ${GITHUB_SHA::7}"
+          } > release-body.md
+
+      - name: Sürüm olarak yayınla
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Sürüm ${{ github.run_number }}
+          body_path: release-body.md
+          files: out/VatsaBun.apk
+          make_latest: true
+          
