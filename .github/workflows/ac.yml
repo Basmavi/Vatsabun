@@ -1,5 +1,7 @@
 name: Zip ac
-on: workflow_dispatch
+on:
+  push:
+    branches: [main]
 permissions:
   contents: write
 jobs:
@@ -8,6 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
+          [ -f Vatsabun-proje.zip ] || { echo "zip yok"; exit 0; }
           unzip -o Vatsabun-proje.zip -x ".github/*" "*/node_modules/*"
           rm -f Vatsabun-proje.zip vatsabun.zip
           git config user.name "github-actions"
