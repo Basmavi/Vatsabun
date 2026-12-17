@@ -16,14 +16,13 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
+      - name: Android lisansları
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
 
-      # Sunucu adresi: GitHub > Settings > Secrets and variables > Actions > Variables > SERVER_URL
-      # İletişim e-postası (isteğe bağlı): aynı yerde CONTACT_EMAIL
       - name: APK derle
         working-directory: android
         run: |
