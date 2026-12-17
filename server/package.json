@@ -1,0 +1,20 @@
+{
+  "name": "vatsabun-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Vatsabun sunucusu: e-posta doğrulama, şifreli mesaj/dosya depolama, WebSocket anlık iletim",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test --test-concurrency=1 test/e2e.test.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "express": "^4.21.2",
+    "pg": "^8.13.1",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.2.17"
+  }
+}

@@ -1,0 +1,587 @@
+'use strict';
+// Vatsabun sunucusu.
+// Sunucu yalnızca ŞİFRELİ veri görür: mesajlar ve dosyalar istemcide AES-256-GCM ile şifrelenir,
+// sohbet anahtarı her üyeye ECDH (P-384) + HKDF-SHA512 ile sarılarak verilir. Sunucu anahtarları çözemez.
+
+const http = require('http');
+const crypto = require('crypto');
+const express = require('express');
+const { WebSocketServer } = require('ws');
+const db = require('./db');
+const { sign, verify, hashPassword, checkPassword } = require('./auth');
+const { sendCode } = require('./mail');
+
+const MAX_FILE = (parseInt(process.env.MAX_FILE_MB, 10) || 25) * 1024 * 1024;
+const CODE_TTL_MS = 10 * 60 * 1000;
+const CODE_COOLDOWN_MS = 45 * 1000;
+const MAX_CODE_ATTEMPTS = 5;
+
+const now = () => Date.now();
+const sha512hex = (...parts) => {
+  const h = crypto.createHash('sha512');
+  for (const p of parts) h.update(p);
+  return h.digest('hex');
+};
+
+// ---------- doğrulama yardımcıları ----------
+const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
+const normEmail = (e) => (typeof e === 'string' ? e.trim().toLowerCase() : '');
+// null = yok (isteğe bağlı), undefined = geçersiz
+const normPhone = (p) => {
+  if (p === undefined || p === null) return null;
+  if (typeof p !== 'string') return undefined;
+  const s = p.replace(/[\s\-().]/g, '');
+  if (s === '') return null;
+  return /^\+?[0-9]{7,15}$/.test(s) ? s : undefined;
+};
+const isB64 = (s, max) => typeof s === 'string' && s.length > 0 && s.length <= max && /^[A-Za-z0-9+/]+={0,2}$/.test(s);
+const isHex128 = (s) => typeof s === 'string' && /^[0-9a-f]{128}$/.test(s);
+const cleanText = (s, max) => (typeof s === 'string' ? s.trim().slice(0, max) : '');
+
+// ---------- basit hız sınırı ----------
+const buckets = new Map();
+function rateLimit(name, max, windowMs) {
+  return (req, res, next) => {
+    if (process.env.RATE_LIMIT_DISABLED === '1') return next();
+    const key = `${name}:${req.ip || '?'}`;
+    const t = now();
+    let b = buckets.get(key);
+    if (!b || b.reset < t) { b = { n: 0, reset: t + windowMs }; buckets.set(key, b); }
+    if (++b.n > max) return res.status(429).json({ error: 'too_many_requests' });
+    next();
+  };
+}
+setInterval(() => { const t = now(); for (const [k, b] of buckets) if (b.reset < t) buckets.delete(k); }, 60000).unref();
+
+// ---------- gerçek zamanlı bağlantılar ----------
+const sockets = new Map(); // userId -> Set<WebSocket>
+function pushTo(uids, obj) {
+  const s = JSON.stringify(obj);
+  for (const u of uids) {
+    const set = sockets.get(u);
+    if (set) for (const w of set) if (w.readyState === 1) w.send(s);
+  }
+}
+
+// ---------- veri yardımcıları ----------
+const publicUser = (u) => ({ id: u.id, name: u.name, about: u.about, publicKey: u.pub_key });
+const selfUser = (u) => ({ ...publicUser(u), email: u.email, phone: u.phone || null });
+const msgOut = (m) => ({
+  id: m.id, chatId: m.chat_id, senderId: m.sender_id, clientId: m.client_id,
+  iv: m.iv, ct: m.ct, kind: m.kind, createdAt: m.created_at,
+});
+
+async function getMember(chatId, uid) {
+  const r = await db.query('SELECT role, last_read_id FROM chat_members WHERE chat_id=$1 AND user_id=$2', [chatId, uid]);
+  return r.rows[0] || null;
+}
+async function memberIds(chatId) {
+  const r = await db.query('SELECT user_id FROM chat_members WHERE chat_id=$1', [chatId]);
+  return r.rows.map((x) => x.user_id);
+}
+async function session(u) {
+  return { token: sign({ uid: u.id, typ: 'access' }), user: selfUser(u), encPrivateKey: u.enc_priv };
+}
+async function issueCode(email) {
+  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  const t = now();
+  await db.query(
+    `INSERT INTO email_codes(email, code_hash, expires_at, attempts, sent_at) VALUES ($1,$2,$3,0,$4)
+     ON CONFLICT (email) DO UPDATE SET code_hash=$2, expires_at=$3, attempts=0, sent_at=$4`,
+    [email, sha512hex(`${email}|${code}`), t + CODE_TTL_MS, t],
+  );
+  await sendCode(email, code);
+}
+
+const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+function requireAuth(req, res, next) {
+  const h = req.headers.authorization || '';
+  const p = verify(h.startsWith('Bearer ') ? h.slice(7) : '');
+  if (!p || p.typ !== 'access') return res.status(401).json({ error: 'unauthorized' });
+  req.uid = p.uid;
+  next();
+}
+
+// ---------- uygulama ----------
+const app = express();
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Cache-Control', 'no-store'); next(); });
+app.use(express.json({ limit: '256kb' }));
+
+app.get('/', (req, res) => res.json({ app: 'Vatsabun', status: 'ok' }));
+app.get('/healthz', (req, res) => res.json({ ok: true }));
+
+// ----- kimlik doğrulama -----
+app.post('/api/auth/register', rateLimit('register', 20, 15 * 60 * 1000), ah(async (req, res) => {
+  const b = req.body || {};
+  const email = normEmail(b.email);
+  const name = cleanText(b.name, 40);
+  const phone = normPhone(b.phone);
+  if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'invalid_email' });
+  if (!name) return res.status(400).json({ error: 'invalid_name' });
+  if (phone === undefined) return res.status(400).json({ error: 'invalid_phone' });
+  if (!isHex128(b.password)) return res.status(400).json({ error: 'invalid_password' });
+  if (!isB64(b.publicKey, 400) || typeof b.encPrivateKey !== 'string' || b.encPrivateKey.length > 4000 || b.encPrivateKey.length < 10) {
+    return res.status(400).json({ error: 'invalid_keys' });
+  }
+
+  const ex = (await db.query('SELECT id, verified FROM users WHERE email=$1', [email])).rows[0];
+  if (ex && ex.verified) return res.status(409).json({ error: 'email_taken' });
+  if (phone) {
+    const pu = (await db.query('SELECT id FROM users WHERE phone=$1 AND email<>$2', [phone, email])).rows[0];
+    if (pu) return res.status(409).json({ error: 'phone_taken' });
+  }
+  const { salt, hash } = await hashPassword(b.password);
+  if (ex) {
+    await db.query(
+      'UPDATE users SET name=$2, phone=$3, pass_salt=$4, pass_hash=$5, pub_key=$6, enc_priv=$7 WHERE id=$1',
+      [ex.id, name, phone, salt, hash, b.publicKey, b.encPrivateKey],
+    );
+  } else {
+    await db.query(
+      `INSERT INTO users(id,email,name,phone,pass_salt,pass_hash,pub_key,enc_priv,verified,created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,FALSE,$9)`,
+      [crypto.randomUUID(), email, name, phone, salt, hash, b.publicKey, b.encPrivateKey, now()],
+    );
+  }
+  try { await issueCode(email); } catch (e) {
+    console.error('[mail]', e.message);
+    return res.status(502).json({ error: 'mail_failed' });
+  }
+  res.json({ ok: true, needsVerification: true });
+}));
+
+app.post('/api/auth/resend', rateLimit('resend', 10, 15 * 60 * 1000), ah(async (req, res) => {
+  const email = normEmail((req.body || {}).email);
+  const u = (await db.query('SELECT verified FROM users WHERE email=$1', [email])).rows[0];
+  if (u && !u.verified) {
+    const c = (await db.query('SELECT sent_at FROM email_codes WHERE email=$1', [email])).rows[0];
+    if (c && now() - c.sent_at < CODE_COOLDOWN_MS) return res.status(429).json({ error: 'too_soon' });
+    try { await issueCode(email); } catch (e) { console.error('[mail]', e.message); return res.status(502).json({ error: 'mail_failed' }); }
+  }
+  res.json({ ok: true }); // hesap var mı yok mu belli etme
+}));
+
+app.post('/api/auth/verify', rateLimit('verify', 30, 15 * 60 * 1000), ah(async (req, res) => {
+  const email = normEmail((req.body || {}).email);
+  const code = cleanText((req.body || {}).code, 12);
+  const u = (await db.query('SELECT * FROM users WHERE email=$1', [email])).rows[0];
+  const c = (await db.query('SELECT * FROM email_codes WHERE email=$1', [email])).rows[0];
+  if (!u || !c) return res.status(400).json({ error: 'invalid_code' });
+  if (c.expires_at < now()) return res.status(400).json({ error: 'code_expired' });
+  if (c.attempts >= MAX_CODE_ATTEMPTS) return res.status(429).json({ error: 'too_many_attempts' });
+  const given = Buffer.from(sha512hex(`${email}|${code}`), 'hex');
+  const want = Buffer.from(c.code_hash, 'hex');
+  if (!crypto.timingSafeEqual(given, want)) {
+    await db.query('UPDATE email_codes SET attempts = attempts + 1 WHERE email=$1', [email]);
+    return res.status(400).json({ error: 'invalid_code' });
+  }
+  await db.query('UPDATE users SET verified=TRUE WHERE id=$1', [u.id]);
+  await db.query('DELETE FROM email_codes WHERE email=$1', [email]);
+  u.verified = true;
+  res.json(await session(u));
+}));
+
+app.post('/api/auth/login', rateLimit('login', 40, 15 * 60 * 1000), ah(async (req, res) => {
+  const email = normEmail((req.body || {}).email);
+  const secret = (req.body || {}).password;
+  const u = (await db.query('SELECT * FROM users WHERE email=$1', [email])).rows[0];
+  if (!u || !isHex128(secret) || !(await checkPassword(secret, u.pass_salt, u.pass_hash))) {
+    return res.status(401).json({ error: 'wrong_credentials' });
+  }
+  if (!u.verified) {
+    const c = (await db.query('SELECT sent_at FROM email_codes WHERE email=$1', [email])).rows[0];
+    if (!c || now() - c.sent_at >= CODE_COOLDOWN_MS) {
+      try { await issueCode(email); } catch (e) { console.error('[mail]', e.message); }
+    }
+    return res.status(403).json({ error: 'not_verified' });
+  }
+  res.json(await session(u));
+}));
+
+// ----- profil -----
+app.get('/api/me', requireAuth, ah(async (req, res) => {
+  const u = (await db.query('SELECT * FROM users WHERE id=$1', [req.uid])).rows[0];
+  if (!u) return res.status(401).json({ error: 'unauthorized' });
+  res.json(selfUser(u));
+}));
+
+app.put('/api/me', requireAuth, ah(async (req, res) => {
+  const b = req.body || {};
+  const u = (await db.query('SELECT * FROM users WHERE id=$1', [req.uid])).rows[0];
+  if (!u) return res.status(401).json({ error: 'unauthorized' });
+  const name = b.name !== undefined ? cleanText(b.name, 40) : u.name;
+  const about = b.about !== undefined ? cleanText(b.about, 140) : u.about;
+  let phone = u.phone;
+  if (b.phone !== undefined) {
+    const p = normPhone(b.phone);
+    if (p === undefined) return res.status(400).json({ error: 'invalid_phone' });
+    if (p) {
+      const other = (await db.query('SELECT id FROM users WHERE phone=$1 AND id<>$2', [p, req.uid])).rows[0];
+      if (other) return res.status(409).json({ error: 'phone_taken' });
+    }
+    phone = p;
+  }
+  if (!name) return res.status(400).json({ error: 'invalid_name' });
+  await db.query('UPDATE users SET name=$2, about=$3, phone=$4 WHERE id=$1', [req.uid, name, about, phone]);
+  const nu = (await db.query('SELECT * FROM users WHERE id=$1', [req.uid])).rows[0];
+  const peers = (await db.query(
+    'SELECT DISTINCT user_id FROM chat_members WHERE chat_id IN (SELECT chat_id FROM chat_members WHERE user_id=$1)', [req.uid])).rows.map((x) => x.user_id);
+  pushTo(peers, { type: 'profile_updated', userId: req.uid });
+  res.json(selfUser(nu));
+}));
+
+app.delete('/api/me', requireAuth, rateLimit('delme', 5, 15 * 60 * 1000), ah(async (req, res) => {
+  const u = (await db.query('SELECT * FROM users WHERE id=$1', [req.uid])).rows[0];
+  const secret = (req.body || {}).password;
+  if (!u || !isHex128(secret) || !(await checkPassword(secret, u.pass_salt, u.pass_hash))) {
+    return res.status(401).json({ error: 'wrong_credentials' });
+  }
+  const chats = (await db.query('SELECT chat_id FROM chat_members WHERE user_id=$1', [req.uid])).rows.map((x) => x.chat_id);
+  await db.query('DELETE FROM users WHERE id=$1', [req.uid]);
+  for (const cid of chats) {
+    const left = await memberIds(cid);
+    if (left.length === 0) await db.query('DELETE FROM chats WHERE id=$1', [cid]);
+    else pushTo(left, { type: 'chat_updated', chatId: cid });
+  }
+  const set = sockets.get(req.uid);
+  if (set) for (const w of set) w.close(4003, 'deleted');
+  res.json({ ok: true });
+}));
+
+app.get('/api/users/search', requireAuth, rateLimit('search', 60, 10 * 60 * 1000), ah(async (req, res) => {
+  const q = cleanText(req.query.q, 100);
+  let rows = [];
+  if (EMAIL_RE.test(q.toLowerCase())) {
+    rows = (await db.query('SELECT * FROM users WHERE email=$1 AND verified AND id<>$2', [q.toLowerCase(), req.uid])).rows;
+  } else {
+    const p = normPhone(q);
+    if (p) rows = (await db.query('SELECT * FROM users WHERE phone=$1 AND verified AND id<>$2', [p, req.uid])).rows;
+  }
+  res.json({ users: rows.map(publicUser) });
+}));
+
+// ----- sohbetler -----
+app.get('/api/chats', requireAuth, ah(async (req, res) => {
+  const uid = req.uid;
+  const mine = `SELECT chat_id FROM chat_members WHERE user_id=$1`;
+  const chats = (await db.query(
+    `SELECT c.id, c.type, c.name, c.created_by, c.created_at, m.wrapped_key, m.wrapped_by, m.last_read_id,
+            (SELECT pub_key FROM users WHERE id = m.wrapped_by) AS wrapped_by_pub
+       FROM chats c JOIN chat_members m ON m.chat_id=c.id WHERE m.user_id=$1`, [uid])).rows;
+  const members = (await db.query(
+    `SELECT cm.chat_id, cm.user_id, cm.role, cm.last_read_id, u.name, u.about, u.pub_key
+       FROM chat_members cm JOIN users u ON u.id=cm.user_id WHERE cm.chat_id IN (${mine})`, [uid])).rows;
+  const last = (await db.query(
+    `SELECT DISTINCT ON (chat_id) id, chat_id, sender_id, client_id, iv, ct, kind, created_at
+       FROM messages WHERE chat_id IN (${mine}) ORDER BY chat_id, id DESC`, [uid])).rows;
+  const unread = (await db.query(
+    `SELECT m.chat_id, COUNT(*)::int AS n FROM messages m
+       JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=$1
+      WHERE m.id > cm.last_read_id AND m.sender_id <> $1 GROUP BY m.chat_id`, [uid])).rows;
+
+  const byChat = (rows) => { const o = {}; for (const r of rows) (o[r.chat_id] = o[r.chat_id] || []).push(r); return o; };
+  const mem = byChat(members);
+  const lastBy = {}; for (const l of last) lastBy[l.chat_id] = l;
+  const unrBy = {}; for (const u of unread) unrBy[u.chat_id] = u.n;
+
+  const out = chats.map((c) => ({
+    id: c.id, type: c.type, name: c.name, createdBy: c.created_by, createdAt: c.created_at,
+    wrappedKey: c.wrapped_key, wrappedBy: c.wrapped_by, wrappedByPublicKey: c.wrapped_by_pub || null, lastReadId: c.last_read_id,
+    unread: unrBy[c.id] || 0,
+    lastMessage: lastBy[c.id] ? msgOut(lastBy[c.id]) : null,
+    members: (mem[c.id] || []).map((m) => ({
+      id: m.user_id, name: m.name, about: m.about, publicKey: m.pub_key, role: m.role,
+      lastReadId: m.last_read_id, online: sockets.has(m.user_id),
+    })),
+  }));
+  out.sort((a, b) => ((b.lastMessage ? b.lastMessage.createdAt : b.createdAt) - (a.lastMessage ? a.lastMessage.createdAt : a.createdAt)));
+  res.json({ chats: out });
+}));
+
+app.post('/api/chats', requireAuth, rateLimit('mkchat', 60, 10 * 60 * 1000), ah(async (req, res) => {
+  const b = req.body || {};
+  const uid = req.uid;
+  const type = b.type;
+  if (type !== 'direct' && type !== 'group') return res.status(400).json({ error: 'invalid_type' });
+  if (!isB64(b.myWrappedKey, 200)) return res.status(400).json({ error: 'invalid_key' });
+  const list = Array.isArray(b.members) ? b.members : [];
+  const seen = new Set();
+  const others = [];
+  for (const m of list) {
+    if (!m || typeof m.userId !== 'string' || !isB64(m.wrappedKey, 200)) return res.status(400).json({ error: 'invalid_members' });
+    if (m.userId === uid || seen.has(m.userId)) continue;
+    seen.add(m.userId); others.push(m);
+  }
+  if (type === 'direct' && others.length !== 1) return res.status(400).json({ error: 'invalid_members' });
+  if (type === 'group' && (others.length < 1 || others.length > 255)) return res.status(400).json({ error: 'invalid_members' });
+  const name = type === 'group' ? cleanText(b.name, 60) : null;
+  if (type === 'group' && !name) return res.status(400).json({ error: 'invalid_name' });
+
+  for (const m of others) {
+    const ok = (await db.query('SELECT 1 FROM users WHERE id=$1 AND verified', [m.userId])).rows.length;
+    if (!ok) return res.status(400).json({ error: 'unknown_user' });
+  }
+  let directKey = null;
+  if (type === 'direct') {
+    directKey = [uid, others[0].userId].sort().join(':');
+    const ex = (await db.query('SELECT id FROM chats WHERE direct_key=$1', [directKey])).rows[0];
+    if (ex) return res.json({ chatId: ex.id, existing: true });
+  }
+  const chatId = crypto.randomUUID();
+  const t = now();
+  try {
+    await db.tx(async (q) => {
+      await q('INSERT INTO chats(id,type,name,created_by,direct_key,created_at) VALUES ($1,$2,$3,$4,$5,$6)', [chatId, type, name, uid, directKey, t]);
+      await q(`INSERT INTO chat_members(chat_id,user_id,role,wrapped_key,wrapped_by,joined_at) VALUES ($1,$2,'admin',$3,$2,$4)`, [chatId, uid, b.myWrappedKey, t]);
+      for (const m of others) {
+        await q(`INSERT INTO chat_members(chat_id,user_id,role,wrapped_key,wrapped_by,joined_at) VALUES ($1,$2,'member',$3,$4,$5)`, [chatId, m.userId, m.wrappedKey, uid, t]);
+      }
+    });
+  } catch (e) {
+    if (e && e.code === '23505' && directKey) {
+      const ex = (await db.query('SELECT id FROM chats WHERE direct_key=$1', [directKey])).rows[0];
+      if (ex) return res.json({ chatId: ex.id, existing: true });
+    }
+    throw e;
+  }
+  pushTo([uid, ...others.map((m) => m.userId)], { type: 'chat_updated', chatId });
+  res.status(201).json({ chatId, existing: false });
+}));
+
+app.put('/api/chats/:id', requireAuth, ah(async (req, res) => {
+  const mem = await getMember(req.params.id, req.uid);
+  if (!mem) return res.status(403).json({ error: 'forbidden' });
+  const c = (await db.query('SELECT type FROM chats WHERE id=$1', [req.params.id])).rows[0];
+  if (!c || c.type !== 'group' || mem.role !== 'admin') return res.status(403).json({ error: 'forbidden' });
+  const name = cleanText((req.body || {}).name, 60);
+  if (!name) return res.status(400).json({ error: 'invalid_name' });
+  await db.query('UPDATE chats SET name=$2 WHERE id=$1', [req.params.id, name]);
+  pushTo(await memberIds(req.params.id), { type: 'chat_updated', chatId: req.params.id });
+  res.json({ ok: true });
+}));
+
+app.post('/api/chats/:id/members', requireAuth, ah(async (req, res) => {
+  const chatId = req.params.id;
+  const mem = await getMember(chatId, req.uid);
+  const c = (await db.query('SELECT type FROM chats WHERE id=$1', [chatId])).rows[0];
+  if (!mem || !c || c.type !== 'group' || mem.role !== 'admin') return res.status(403).json({ error: 'forbidden' });
+  const b = req.body || {};
+  if (typeof b.userId !== 'string' || !isB64(b.wrappedKey, 200)) return res.status(400).json({ error: 'invalid_members' });
+  const ok = (await db.query('SELECT 1 FROM users WHERE id=$1 AND verified', [b.userId])).rows.length;
+  if (!ok) return res.status(400).json({ error: 'unknown_user' });
+  const cnt = (await db.query('SELECT COUNT(*)::int AS n FROM chat_members WHERE chat_id=$1', [chatId])).rows[0].n;
+  if (cnt >= 256) return res.status(400).json({ error: 'group_full' });
+  await db.query(
+    `INSERT INTO chat_members(chat_id,user_id,role,wrapped_key,wrapped_by,joined_at) VALUES ($1,$2,'member',$3,$4,$5)
+     ON CONFLICT DO NOTHING`, [chatId, b.userId, b.wrappedKey, req.uid, now()]);
+  pushTo(await memberIds(chatId), { type: 'chat_updated', chatId });
+  res.json({ ok: true });
+}));
+
+app.delete('/api/chats/:id/members/:userId', requireAuth, ah(async (req, res) => {
+  const chatId = req.params.id;
+  const target = req.params.userId === 'me' ? req.uid : req.params.userId;
+  const mem = await getMember(chatId, req.uid);
+  const c = (await db.query('SELECT type FROM chats WHERE id=$1', [chatId])).rows[0];
+  if (!mem || !c) return res.status(403).json({ error: 'forbidden' });
+  if (target !== req.uid && (c.type !== 'group' || mem.role !== 'admin')) return res.status(403).json({ error: 'forbidden' });
+  const tm = await getMember(chatId, target);
+  if (!tm) return res.status(404).json({ error: 'not_found' });
+  await db.query('DELETE FROM chat_members WHERE chat_id=$1 AND user_id=$2', [chatId, target]);
+  const left = await memberIds(chatId);
+  if (left.length === 0 || c.type === 'direct') {
+    // birebir sohbetten ayrılma = sohbeti tamamen silme (iki taraf için)
+    await db.query('DELETE FROM chats WHERE id=$1', [chatId]);
+    pushTo([...left, target], { type: 'chat_removed', chatId });
+  } else {
+    const admins = (await db.query(`SELECT 1 FROM chat_members WHERE chat_id=$1 AND role='admin'`, [chatId])).rows.length;
+    if (!admins) {
+      await db.query(
+        `UPDATE chat_members SET role='admin' WHERE chat_id=$1 AND user_id=(SELECT user_id FROM chat_members WHERE chat_id=$1 ORDER BY joined_at, user_id LIMIT 1)`, [chatId]);
+    }
+    pushTo([target], { type: 'chat_removed', chatId });
+    pushTo(left, { type: 'chat_updated', chatId });
+  }
+  res.json({ ok: true });
+}));
+
+app.get('/api/chats/:id/messages', requireAuth, ah(async (req, res) => {
+  if (!(await getMember(req.params.id, req.uid))) return res.status(403).json({ error: 'forbidden' });
+  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 100);
+  const before = parseInt(req.query.before, 10);
+  const rows = (await db.query(
+    `SELECT * FROM (SELECT * FROM messages WHERE chat_id=$1 ${before > 0 ? 'AND id < $3' : ''} ORDER BY id DESC LIMIT $2) t ORDER BY id ASC`,
+    before > 0 ? [req.params.id, limit, before] : [req.params.id, limit])).rows;
+  res.json({ messages: rows.map(msgOut), hasMore: rows.length === limit });
+}));
+
+app.post('/api/chats/:id/messages', requireAuth, rateLimit('send', 600, 10 * 60 * 1000), ah(async (req, res) => {
+  const chatId = req.params.id;
+  if (!(await getMember(chatId, req.uid))) return res.status(403).json({ error: 'forbidden' });
+  const b = req.body || {};
+  const kind = b.kind === 'file' ? 'file' : 'text';
+  if (!isB64(b.iv, 32) || !isB64(b.ct, 200000)) return res.status(400).json({ error: 'invalid_message' });
+  const clientId = typeof b.clientId === 'string' && b.clientId.length <= 64 ? b.clientId : null;
+  let row = (await db.query(
+    `INSERT INTO messages(chat_id,sender_id,client_id,iv,ct,kind,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT (chat_id,sender_id,client_id) DO NOTHING RETURNING *`,
+    [chatId, req.uid, clientId, b.iv, b.ct, kind, now()])).rows[0];
+  let duplicate = false;
+  if (!row) {
+    duplicate = true;
+    row = (await db.query('SELECT * FROM messages WHERE chat_id=$1 AND sender_id=$2 AND client_id=$3', [chatId, req.uid, clientId])).rows[0];
+  }
+  const out = msgOut(row);
+  if (!duplicate) pushTo(await memberIds(chatId), { type: 'message', message: out });
+  res.status(duplicate ? 200 : 201).json({ message: out });
+}));
+
+app.post('/api/chats/:id/read', requireAuth, ah(async (req, res) => {
+  const chatId = req.params.id;
+  if (!(await getMember(chatId, req.uid))) return res.status(403).json({ error: 'forbidden' });
+  const upTo = parseInt((req.body || {}).upTo, 10);
+  if (!(upTo > 0)) return res.status(400).json({ error: 'invalid_value' });
+  const mx = (await db.query('SELECT COALESCE(MAX(id),0)::int AS m FROM messages WHERE chat_id=$1', [chatId])).rows[0].m;
+  const val = Math.min(upTo, mx);
+  await db.query('UPDATE chat_members SET last_read_id = GREATEST(last_read_id, $3) WHERE chat_id=$1 AND user_id=$2', [chatId, req.uid, val]);
+  pushTo(await memberIds(chatId), { type: 'read', chatId, userId: req.uid, upTo: val });
+  res.json({ ok: true });
+}));
+
+// ----- dosyalar (istemcide şifrelenmiş ikili veri) -----
+app.post('/api/chats/:id/files', requireAuth, rateLimit('upload', 120, 10 * 60 * 1000),
+  express.raw({ type: () => true, limit: MAX_FILE }),
+  ah(async (req, res) => {
+    const chatId = req.params.id;
+    if (!(await getMember(chatId, req.uid))) return res.status(403).json({ error: 'forbidden' });
+    const body = req.body;
+    if (!Buffer.isBuffer(body) || body.length === 0) return res.status(400).json({ error: 'empty_file' });
+    const sha = sha512hex(body);
+    const claimed = String(req.headers['x-sha512'] || '').toLowerCase();
+    if (claimed !== sha) return res.status(400).json({ error: 'sha512_mismatch' });
+    const id = crypto.randomUUID();
+    await db.query('INSERT INTO files(id,chat_id,uploader,sha512,size,data,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+      [id, chatId, req.uid, sha, body.length, body, now()]);
+    res.status(201).json({ fileId: id, size: body.length, sha512: sha });
+  }));
+
+app.get('/api/files/:id', requireAuth, ah(async (req, res) => {
+  const f = (await db.query('SELECT * FROM files WHERE id=$1', [req.params.id])).rows[0];
+  if (!f || !(await getMember(f.chat_id, req.uid))) return res.status(404).json({ error: 'not_found' });
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('X-Sha512', f.sha512);
+  res.send(Buffer.from(f.data));
+}));
+
+// ----- hata yönetimi -----
+app.use((req, res) => res.status(404).json({ error: 'not_found' }));
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  if (err && err.type === 'entity.too.large') return res.status(413).json({ error: 'too_large' });
+  if (err && err.type === 'entity.parse.failed') return res.status(400).json({ error: 'bad_json' });
+  console.error('[hata]', err && err.stack ? err.stack : err);
+  res.status(500).json({ error: 'server_error' });
+});
+
+// ---------- WebSocket ----------
+async function announcePresence(uid, online) {
+  try {
+    const peers = (await db.query(
+      `SELECT DISTINCT user_id FROM chat_members WHERE user_id<>$1 AND chat_id IN (SELECT chat_id FROM chat_members WHERE user_id=$1)`, [uid])).rows.map((x) => x.user_id);
+    pushTo(peers, { type: 'presence', userId: uid, online });
+  } catch (_) { /* yoksay */ }
+}
+
+function attachWs(server) {
+  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
+  wss.on('connection', (ws) => {
+    ws.isAlive = true;
+    ws.uid = null;
+    const authTimer = setTimeout(() => { if (!ws.uid) ws.close(4001, 'auth timeout'); }, 10000);
+    ws.on('pong', () => { ws.isAlive = true; });
+    ws.on('error', () => {});
+    ws.on('message', async (raw) => {
+      let m;
+      try { m = JSON.parse(raw.toString()); } catch (_) { return; }
+      if (!m || typeof m !== 'object') return;
+      try {
+        if (!ws.uid) {
+          if (m.type !== 'auth') return;
+          const p = verify(m.token);
+          const ok = p && p.typ === 'access' && (await db.query('SELECT 1 FROM users WHERE id=$1 AND verified', [p.uid])).rows.length;
+          if (!ok) { ws.send('{"type":"auth_error"}'); ws.close(4003, 'bad token'); return; }
+          ws.uid = p.uid;
+          clearTimeout(authTimer);
+          let set = sockets.get(ws.uid);
+          if (!set) { set = new Set(); sockets.set(ws.uid, set); }
+          set.add(ws);
+          ws.send('{"type":"ready"}');
+          if (set.size === 1) announcePresence(ws.uid, true);
+          return;
+        }
+        if (m.type === 'typing' && typeof m.chatId === 'string') {
+          if (await getMember(m.chatId, ws.uid)) {
+            pushTo((await memberIds(m.chatId)).filter((x) => x !== ws.uid), { type: 'typing', chatId: m.chatId, userId: ws.uid });
+          }
+        } else if (m.type === 'ping') {
+          ws.send('{"type":"pong"}');
+        }
+      } catch (e) { console.error('[ws]', e.message); }
+    });
+    ws.on('close', () => {
+      clearTimeout(authTimer);
+      if (!ws.uid) return;
+      const set = sockets.get(ws.uid);
+      if (set) {
+        set.delete(ws);
+        if (set.size === 0) { sockets.delete(ws.uid); announcePresence(ws.uid, false); }
+      }
+    });
+  });
+  const beat = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (!ws.isAlive) { ws.terminate(); continue; }
+      ws.isAlive = false;
+      try { ws.ping(); } catch (_) { /* yoksay */ }
+    }
+  }, 25000);
+  beat.unref();
+  return wss;
+}
+
+// ---------- başlatma ----------
+async function start({ port = process.env.PORT || 3000 } = {}) {
+  await db.init();
+  const server = http.createServer(app);
+  const wss = attachWs(server);
+  const sweep = setInterval(() => {
+    const t = now();
+    db.query('DELETE FROM email_codes WHERE expires_at < $1', [t - 3600e3]).catch(() => {});
+    db.query('DELETE FROM users WHERE verified=FALSE AND created_at < $1', [t - 24 * 3600e3]).catch(() => {});
+  }, 3600e3);
+  sweep.unref();
+  await new Promise((resolve) => server.listen(port, resolve));
+  return {
+    server, port: server.address().port,
+    close: async () => {
+      clearInterval(sweep);
+      for (const ws of wss.clients) ws.terminate();
+      await new Promise((r) => wss.close(r));
+      await new Promise((r) => server.close(r));
+      sockets.clear();
+      await db.close();
+    },
+  };
+}
+
+module.exports = { start, app };
+
+if (require.main === module) {
+  start().then((s) => console.log(`Vatsabun sunucusu ${s.port} portunda çalışıyor (veritabanı: ${db.kind})`)).catch((e) => {
+    console.error('Başlatılamadı:', e);
+    process.exit(1);
+  });
+}

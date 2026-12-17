@@ -1,0 +1,52 @@
+# Tek komutla: veritabanı + Vatsabun sunucusu + otomatik HTTPS (Caddy).
+#   cp .env.example .env   (içini doldur)   →   docker compose up -d --build
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vatsabun
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: vatsabun
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vatsabun -d vatsabun"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    build: ./server
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://vatsabun:${DB_PASSWORD}@db:5432/vatsabun
+      PGSSL: disable
+      JWT_SECRET: ${JWT_SECRET}
+      MAX_FILE_MB: ${MAX_FILE_MB:-25}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  dbdata:
+  caddy_data:
+  caddy_config:

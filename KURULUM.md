@@ -1,0 +1,141 @@
+# Vatsabun kurulum rehberi (Render, tek hesap)
+
+Şifreleme: **AES-256 + SHA-512**. Sunucu **Render**'da (tek hesap), veritabanı **Neon**'da (ücretsiz, süresi dolmaz). Docker/VPS gerekmez.
+Neden Neon? Render'ın ücretsiz Postgres'i 30 günde silinir, tek hesapta yönetmesi dertli. Neon'un ücretsiz planında süre sınırı yok (proje başına 1 GB depolama, ayda 100 CU-saat; 5 dk boşta kalınca uyur, yaklaşık yarım saniyede uyanır). İstersen Render Postgres'i de kullanabilirsin (Adım 2'deki not).
+
+> Bilmen gerekenler: Render ücretsiz web servisi 15 dk trafiksiz kalınca uyur (uyanma ~1 dk); bunu `keepalive.yml` 10 dakikada bir ping atarak engeller. Ayda 750 ücretsiz saat tek servise yeter.
+
+## 1) GitHub deposu
+Zip'teki dosyaları bir depoya yükle (`vatsabun`). `.github/workflows/` yolu aynen kalsın.
+
+## 2) Veritabanı: Neon
+1. neon.com → ücretsiz hesap → yeni proje (bölge Render ile aynı kıta, örn. Frankfurt).
+2. **Connection string**'i kopyala (`postgresql://...sslmode=require`). Sır sayılır.
+
+(Render Postgres kullanmak istersen: Render'da **New → PostgreSQL → Free**, **Internal Database URL**'yi `DATABASE_URL` yap. Ama 30 günde silinir; dolmadan `pg_dump` ile yedekleyip yenisini açman gerekir.)
+
+## 3) Render web servisi
+1. dashboard.render.com → **New → Blueprint** → depoyu bağla (`render.yaml` okunur).
+   Blueprint olmazsa: **New → Web Service**, Runtime **Docker**, Root Directory `server`, Plan **Free**, Health Check Path `/healthz`.
+2. Ortam değişkenleri:
+   - `DATABASE_URL` = Neon connection string
+   - `JWT_SECRET` = otomatik üretilir (elle: `openssl rand -hex 32`)
+   - `BREVO_API_KEY`, `MAIL_FROM` (Adım 4)
+3. Deploy bitince adres `https://vatsabun-xxxx.onrender.com` olur. Aç → `{"ok":true}` (ilk açılış ~1 dk).
+HTTPS otomatik, alan adı gerekmez.
+
+## 4) E-posta kodu: Brevo (ücretsiz)
+1. brevo.com → hesap → **Senders**'a kendi e-postanı ekle, gelen maili onayla.
+2. **SMTP & API → API keys** → anahtar → `BREVO_API_KEY`; `MAIL_FROM=Vatsabun <doğruladığın@adresin.com>`.
+(Brevo yoksa kod Render **Logs**'ta görünür; sadece kendi denemen için.)
+
+## 5) APK
+1. GitHub deposu → **Settings → Secrets and variables → Actions → Variables** → `SERVER_URL` = Render adresin (sonunda `/` yok).
+2. **Actions → Vatsabun APK → Run workflow** → Artifacts'tan `Vatsabun-APK`'yı indir, `Vatsabun.apk`'yı kur → kayıt ol → e-postadaki kodu gir.
+`keepalive.yml` aynı `SERVER_URL`'yi kullanır; ayrıca bir şey yapma.
+
+## 6) Bakım ve yedek
+- Güncelleme: GitHub'a push et, Render otomatik yeniden dağıtır.
+- Yedek: `pg_dump "NEON_BAĞLANTI_ADRESİ" > yedek-$(date +%F).sql` (bilgisayarda PostgreSQL istemcisi kurulu olmalı).
+- `JWT_SECRET` değişirse herkesin oturumu düşer.
+
+## Sık sorunlar
+| Belirti | Çözüm |
+|---|---|
+| "Sunucuya ulaşılamadı" | `SERVER_URL` https mi, `/` yok mu? Servis uyanıyor olabilir, 1 dk bekle |
+| Deploy "database connection" hatası | `DATABASE_URL` doğru ve tam mı (`sslmode=require` kalsın)? |
+| Kod e-postası gelmiyor | Brevo gönderici onaylı mı? Render **Logs**'ta `[mail]`, spam klasörü |
+| "mail_failed" | `BREVO_API_KEY` / `MAIL_FROM` yanlış |
+
+---
+# Alternatif: kendi VPS'in / Google Cloud e2-micro (Docker ile)
+
+> Gerekenler: e-posta, ödeme kartı (ücretsiz seçenekte de doğrulama için istenir), GitHub hesabı.
+> Komutları bilgisayardan yazmak rahattır (Windows'ta PowerShell). Telefondan: Termux/ConnectBot.
+
+---
+## 1) Sunucu seç 
+
+**A) Ücretsiz: Google Cloud e2-micro** (Google hesabı istiyor)
+- Her ay 1 adet e2-micro (2 paylaşımlı vCPU, 1 GB RAM) ücretsiz; yalnızca ABD bölgelerinde: Oregon `us-west1`, Iowa `us-central1`, South Carolina `us-east1`. 30 GB standart disk dahil. Dış IP ücreti yok.
+- Sınır: **ayda 1 GB giden trafik ücretsiz**, fazlası ücretli. Dosya paylaşımı çok olacaksa dar gelir. Hesapta **bütçe uyarısı (örn. 1 $)** kur.
+- ABD'de olduğu için Türkiye'den ping yüksek olur (mesajlar yine çalışır, biraz gecikmeli).
+
+Kurulum (console.cloud.google.com):
+1. Proje oluştur → **Compute Engine → VM instances → Create instance**.
+2. Region: `us-central1` (veya yukarıdakilerden biri). Machine: **E2 → e2-micro**.
+3. Boot disk: **Ubuntu 24.04 LTS**, **Standard persistent disk**, 30 GB.
+4. Firewall: **Allow HTTP traffic** ve **Allow HTTPS traffic** kutularını işaretle → **Create**.
+5. **External IP**'yi not et. (Geçici IP VM yeniden başlarsa değişir: VPC network → IP addresses → o IP'yi **Reserve**; çalışan VM'e bağlı statik IP ücretsiz sayılır, boşta bırakırsan ücret çıkar, dikkat.)
+6. Bağlanmak için satırdaki **SSH** düğmesi tarayıcıda terminal açar.
+
+**B) Ücretli ama kolay/yakın: Hetzner Cloud, Contabo, DigitalOcean, Vultr, Linode, IONOS…**
+Ubuntu 24.04, 2 GB RAM, IPv4. Ayda birkaç euro/dolar (fiyatlar sık değişiyor, sitesinden bak; bazıları IPv4'ü ayrı sayar). 80/443'ü firewall'dan aç. Avrupa bölgesi seçersen ping düşük olur.
+
+---
+## 2) Alan adı (HTTPS için şart)
+Uygulama yalnızca HTTPS konuşur. Ücretsiz: **DuckDNS**.
+1. duckdns.org → giriş yap → alt alan adı yaz (örn. `vatsabun-ahmet`) → **add domain**.
+2. **current ip** kutusuna sunucunun dış IPv4'ünü yaz → **update ip**. Alan adın: `vatsabun-ahmet.duckdns.org`.
+
+---
+## 3) Docker kur (sunucuda)
+```bash
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker $USER && exit      # çık, tekrar bağlan
+```
+**1 GB RAM'li sunucuda (e2-micro) önce takas alanı ekle**, yoksa derleme belleği taşırır:
+```bash
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+`sudo ufw status` "active" ise: `sudo ufw allow 22,80,443/tcp`.
+
+---
+## 4) Projeyi al ve ayarla
+1. Zip'teki dosyaları GitHub'da bir depoya yükle (`vatsabun`). `.github/workflows/build.yml` yolu aynen kalsın.
+2. Sunucuda:
+```bash
+git clone https://github.com/KULLANICI_ADIN/vatsabun.git && cd vatsabun
+cp .env.example .env
+openssl rand -hex 32     # → DB_PASSWORD
+openssl rand -hex 32     # → JWT_SECRET
+nano .env                # DOMAIN, DB_PASSWORD, JWT_SECRET, MAIL_FROM (Ctrl+O, Enter, Ctrl+X)
+```
+Depoda sır yok; sırlar yalnız `.env`'de, o da depoya girmez.
+
+## 5) E-posta kodu: Brevo (iki yol için de aynı) (ücretsiz)
+1. brevo.com → hesap aç. **Senders**'a kendi e-postanı ekle, gelen maili onayla.
+2. **SMTP & API → API keys** → yeni anahtar → `.env`'de `BREVO_API_KEY=`'e yapıştır, `MAIL_FROM=Vatsabun <doğruladığın@adresin.com>`.
+(Brevo yoksa kod yalnızca `docker compose logs app` çıktısına yazılır; kendi denemen için.)
+
+## 6) Başlat
+```bash
+docker compose up -d --build
+docker compose ps                  # 3 servis running
+docker compose logs -f app         # "Vatsabun sunucusu 3000 portunda..." (Ctrl+C ile çık)
+```
+Tarayıcıda `https://ALAN_ADIN` → `{"ok":true}`. Sertifika ilk açılışta ~1 dk'da alınır.
+
+## 7) APK (iki yol için de aynı)
+1. GitHub deposu → **Settings → Secrets and variables → Actions → Variables** → `SERVER_URL` = `https://ALAN_ADIN` (sonunda `/` yok).
+2. **Actions → Vatsabun APK → Run workflow** → Artifacts'tan `Vatsabun-APK` indir, `Vatsabun.apk`'yı kur → kayıt ol → e-postadaki kodu gir.
+
+## 8) Bakım
+```bash
+cd ~/vatsabun
+git pull && docker compose up -d --build                                       # güncelle
+docker compose logs --tail 100 app                                             # günlük
+docker compose exec -T db pg_dump -U vatsabun vatsabun > yedek-$(date +%F).sql # yedek (bilgisayarına indir)
+```
+`JWT_SECRET` değişirse herkesin oturumu düşer. `DB_PASSWORD`'ü veritabanı oluştuktan sonra değiştirme.
+
+## Sık sorunlar
+| Belirti | Çözüm |
+|---|---|
+| "Sunucuya ulaşılamadı" | `SERVER_URL` https mi, `/` yok mu? Tarayıcıda açılıyor mu? |
+| Site açılmıyor | DuckDNS IP'si doğru mu, firewall/`ufw`da 80 ve 443 açık mı? `docker compose logs caddy` |
+| Derleme "killed" | Takas alanı eklemedin (Adım 3) |
+| Kod e-postası gelmiyor | Brevo gönderici onaylı mı? `docker compose logs app` içinde `[mail]`, spam klasörü |
+| "mail_failed" | `BREVO_API_KEY` / `MAIL_FROM` yanlış |

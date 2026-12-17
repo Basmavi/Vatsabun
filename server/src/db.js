@@ -1,0 +1,126 @@
+'use strict';
+// Veritabanı katmanı.
+//  - DATABASE_URL varsa (PostgreSQL) gerçek PostgreSQL kullanılır.
+//  - Yoksa yerel geliştirme/test için PGlite (WASM içinde gerçek Postgres) kullanılır.
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS users (
+  id          TEXT PRIMARY KEY,
+  email       TEXT UNIQUE NOT NULL,
+  name        TEXT NOT NULL,
+  phone       TEXT UNIQUE,
+  about       TEXT NOT NULL DEFAULT '',
+  pass_salt   TEXT NOT NULL,
+  pass_hash   TEXT NOT NULL,
+  pub_key     TEXT NOT NULL,
+  enc_priv    TEXT NOT NULL,
+  verified    BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at  DOUBLE PRECISION NOT NULL
+);
+CREATE TABLE IF NOT EXISTS email_codes (
+  email       TEXT PRIMARY KEY,
+  code_hash   TEXT NOT NULL,
+  expires_at  DOUBLE PRECISION NOT NULL,
+  attempts    INT NOT NULL DEFAULT 0,
+  sent_at     DOUBLE PRECISION NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chats (
+  id          TEXT PRIMARY KEY,
+  type        TEXT NOT NULL,
+  name        TEXT,
+  created_by  TEXT NOT NULL,
+  direct_key  TEXT UNIQUE,
+  created_at  DOUBLE PRECISION NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chat_members (
+  chat_id      TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role         TEXT NOT NULL DEFAULT 'member',
+  wrapped_key  TEXT NOT NULL,
+  wrapped_by   TEXT NOT NULL,
+  last_read_id INT NOT NULL DEFAULT 0,
+  joined_at    DOUBLE PRECISION NOT NULL,
+  PRIMARY KEY (chat_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS chat_members_user_idx ON chat_members(user_id);
+CREATE TABLE IF NOT EXISTS messages (
+  id          SERIAL PRIMARY KEY,
+  chat_id     TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  sender_id   TEXT NOT NULL,
+  client_id   TEXT,
+  iv          TEXT NOT NULL,
+  ct          TEXT NOT NULL,
+  kind        TEXT NOT NULL DEFAULT 'text',
+  created_at  DOUBLE PRECISION NOT NULL,
+  UNIQUE (chat_id, sender_id, client_id)
+);
+CREATE INDEX IF NOT EXISTS messages_chat_idx ON messages(chat_id, id);
+CREATE TABLE IF NOT EXISTS files (
+  id          TEXT PRIMARY KEY,
+  chat_id     TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  uploader    TEXT NOT NULL,
+  sha512      TEXT NOT NULL,
+  size        INT NOT NULL,
+  data        BYTEA NOT NULL,
+  created_at  DOUBLE PRECISION NOT NULL
+);
+CREATE INDEX IF NOT EXISTS files_chat_idx ON files(chat_id);
+`;
+
+let impl = null;
+
+async function init() {
+  if (impl) return impl;
+  if (process.env.DATABASE_URL) {
+    const { Pool } = require('pg');
+    const url = process.env.DATABASE_URL;
+    const local = /@(localhost|127\.0\.0\.1)[:/]/.test(url);
+    const ssl = process.env.PGSSL === 'disable' || local ? false : { rejectUnauthorized: false };
+    const pool = new Pool({ connectionString: url, ssl, max: 10 });
+    await pool.query(SCHEMA);
+    impl = {
+      kind: 'postgres',
+      query: (t, p) => pool.query(t, p),
+      tx: async (fn) => {
+        const c = await pool.connect();
+        try {
+          await c.query('BEGIN');
+          const r = await fn((t, p) => c.query(t, p));
+          await c.query('COMMIT');
+          return r;
+        } catch (e) {
+          try { await c.query('ROLLBACK'); } catch (_) { /* yoksay */ }
+          throw e;
+        } finally {
+          c.release();
+        }
+      },
+      close: () => pool.end(),
+    };
+  } else {
+    let PGlite;
+    try {
+      ({ PGlite } = require('@electric-sql/pglite'));
+    } catch (e) {
+      throw new Error('DATABASE_URL tanımlı değil ve yerel PGlite yüklü değil (npm install yap).');
+    }
+    const pg = new PGlite(process.env.PGLITE_DIR || undefined);
+    await pg.waitReady;
+    await pg.exec(SCHEMA);
+    impl = {
+      kind: 'pglite',
+      query: (t, p) => pg.query(t, p),
+      tx: (fn) => pg.transaction((tx) => fn((t, p) => tx.query(t, p))),
+      close: () => pg.close(),
+    };
+  }
+  return impl;
+}
+
+module.exports = {
+  init,
+  query: (t, p) => impl.query(t, p),
+  tx: (fn) => impl.tx(fn),
+  close: async () => { if (impl) { await impl.close(); impl = null; } },
+  get kind() { return impl && impl.kind; },
+};

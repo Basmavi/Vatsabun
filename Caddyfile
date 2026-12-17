@@ -1,0 +1,5 @@
+# Alan adı .env içindeki DOMAIN'den gelir. Caddy HTTPS sertifikasını kendisi alır ve WebSocket'i de yönlendirir.
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy app:3000
+}

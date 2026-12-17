@@ -1,0 +1,231 @@
+package com.vatsabun.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+
+/** Giriş / kayıt / e-posta doğrulama. mode: 0 giriş, 1 kayıt, 2 doğrulama kodu */
+@Composable
+fun AuthScreen() {
+    var mode by remember { mutableIntStateOf(0) }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var advanced by remember { mutableStateOf(false) }
+    var server by remember { mutableStateOf(Store.serverUrl) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var info by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    fun run(block: suspend () -> Unit) {
+        scope.launch {
+            busy = true
+            error = null
+            info = null
+            try {
+                Repo.setServer(server)
+                block()
+            } catch (e: Exception) {
+                error = errorText(e)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun submit() {
+        val em = email.trim()
+        when (mode) {
+            0 -> {
+                if (em.isEmpty() || password.isEmpty()) { error = "E-posta ve parolayı gir."; return }
+                run {
+                    try {
+                        Repo.login(em, password)
+                    } catch (e: ApiException) {
+                        if (e.code == "not_verified") {
+                            mode = 2
+                            info = "E-postana bir doğrulama kodu gönderdik."
+                        } else throw e
+                    }
+                }
+            }
+            1 -> {
+                if (name.isBlank()) { error = "Adını gir."; return }
+                if (!em.contains("@") || !em.contains(".")) { error = "Geçerli bir e-posta gir."; return }
+                if (password.length < 6) { error = "Parola en az 6 karakter olmalı."; return }
+                run {
+                    Repo.register(em, password, name, phone)
+                    mode = 2
+                    info = "$em adresine 6 haneli bir kod gönderdik."
+                }
+            }
+            else -> {
+                if (code.trim().length != 6) { error = "6 haneli kodu gir."; return }
+                run { Repo.verify(em, password, code) }
+            }
+        }
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
+            .imePadding()
+            .windowInsetsPadding(WindowInsets.navigationBars),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        GradientBar {
+            Column(
+                Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                BrandLogo(96.dp)
+                Spacer(Modifier.height(8.dp))
+                Text("Vatsabun", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                Text("Uçtan uca şifreli mesajlaşma", color = Color.White.copy(alpha = 0.92f), fontSize = 14.sp)
+            }
+        }
+
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                when (mode) { 0 -> "Giriş yap"; 1 -> "Hesap oluştur"; else -> "E-postanı doğrula" },
+                fontSize = 22.sp, fontWeight = FontWeight.Bold,
+            )
+
+            if (mode == 1) {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it }, label = { Text("Adın") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            OutlinedTextField(
+                value = email, onValueChange = { email = it }, label = { Text("E-posta") },
+                singleLine = true, enabled = mode != 2, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            )
+            if (mode != 2) {
+                OutlinedTextField(
+                    value = password, onValueChange = { password = it }, label = { Text("Parola") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                )
+            }
+            if (mode == 1) {
+                OutlinedTextField(
+                    value = phone, onValueChange = { phone = it },
+                    label = { Text("Telefon (isteğe bağlı)") },
+                    supportingText = { Text("Boş bırakabilirsin. Girersen insanlar seni numarayla da bulabilir.") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                )
+            }
+            if (mode == 2) {
+                Text(
+                    "Kod 10 dakika geçerli. Gelen kutunda yoksa spam klasörüne de bak.",
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = code, onValueChange = { v -> code = v.filter { it.isDigit() }.take(6) },
+                    label = { Text("6 haneli kod") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                )
+            }
+
+            info?.let { Text(it, color = MaterialTheme.colorScheme.primary, fontSize = 14.sp) }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 14.sp) }
+
+            Button(onClick = { submit() }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                if (busy) {
+                    CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+                } else {
+                    Text(when (mode) { 0 -> "Giriş yap"; 1 -> "Kayıt ol"; else -> "Doğrula" }, fontSize = 16.sp)
+                }
+            }
+
+            if (mode == 2) {
+                TextButton(
+                    onClick = { run { Repo.resendCode(email); info = "Yeni kod gönderildi." } },
+                    enabled = !busy,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) { Text("Kodu tekrar gönder") }
+                TextButton(
+                    onClick = { mode = 0; error = null; info = null },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) { Text("Geri dön") }
+            } else {
+                TextButton(
+                    onClick = { mode = if (mode == 0) 1 else 0; error = null; info = null },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) { Text(if (mode == 0) "Hesabın yok mu? Kayıt ol" else "Zaten hesabın var mı? Giriş yap") }
+            }
+
+            Row(
+                Modifier.fillMaxWidth().clickable { advanced = !advanced }.padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    if (advanced) "Gelişmiş ▲" else "Gelişmiş ▼",
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (advanced) {
+                OutlinedTextField(
+                    value = server, onValueChange = { server = it }, label = { Text("Sunucu adresi") },
+                    supportingText = { Text("Vatsabun sunucunun adresi (https://alan-adin.duckdns.org gibi)") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                )
+            }
+            Box(Modifier.height(12.dp))
+            Text(
+                "Parolan sunucuya gönderilmez; mesajların cihazında AES-256 ile şifrelenir.",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}

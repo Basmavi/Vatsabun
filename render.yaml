@@ -1,0 +1,21 @@
+# Render Blueprint: web servisi (tek hesap). Veritabanı: Neon (süresiz ücretsiz) veya Render Postgres (30 gün).
+services:
+  - type: web
+    name: vatsabun
+    runtime: docker
+    rootDir: server
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: BREVO_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: MAX_FILE_MB
+        value: "25"

@@ -1,0 +1,218 @@
+package com.vatsabun.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+
+/** "Bilgiler" sekmesi: profil, güvenlik, görünüm, arka plan, iletişim, hesap. */
+@Composable
+fun InfoTab() {
+    val me = Repo.me ?: return
+    var editing by remember { mutableStateOf(false) }
+    var confirmLogout by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        // Profil kartı
+        Row(
+            Modifier.fillMaxWidth().clickable { editing = true }.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Avatar(me.name, 64.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(me.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(me.about.ifEmpty { "Müsait" }, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                Text("Düzenlemek için dokun", color = BrandOrange, fontSize = 12.sp)
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+        InfoRow("E-posta", me.email)
+        InfoRow("Telefon (isteğe bağlı)", me.phone ?: "Eklenmedi")
+
+        SectionTitle("GÜVENLİK")
+        InfoRow("Mesaj ve dosya şifreleme", "AES-256-GCM (cihazında şifrelenir, sunucu içeriği okuyamaz)")
+        InfoRow("Anahtar paylaşımı", "ECDH P-384 + HKDF-SHA512")
+        InfoRow("Bütünlük", "Dosyalar SHA-512 ile doğrulanır; parolan sunucuya gönderilmez (PBKDF2-SHA512)")
+
+        SectionTitle("GÖRÜNÜM")
+        val themes = listOf("Sistem" to 0, "Açık" to 1, "Koyu" to 2)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            for ((label, v) in themes) {
+                Row(Modifier.clickable { Repo.setTheme(v) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = Repo.themeMode == v, onClick = { Repo.setTheme(v) })
+                    Text(label)
+                }
+            }
+        }
+
+        SectionTitle("ARKA PLAN")
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Arka planda bağlı kal", fontSize = 15.sp)
+                Text(
+                    "Uygulama kapalıyken de mesaj bildirimi alırsın (küçük bir kalıcı bildirim gösterir).",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = Repo.backgroundOn, onCheckedChange = { Repo.setBackground(it) })
+        }
+
+        SectionTitle("SUNUCU")
+        InfoRow("Adres", Api.baseUrl)
+        InfoRow("Durum", if (Repo.connected) "Bağlı" else "Bağlanıyor… (ücretsiz sunucu uykudaysa 1 dakikaya kadar sürebilir)")
+
+        SectionTitle("İLETİŞİM")
+        if (BuildConfig.CONTACT_EMAIL.isNotEmpty()) InfoRow("Geliştirici", BuildConfig.CONTACT_EMAIL)
+        InfoRow("Sürüm", "Vatsabun ${BuildConfig.VERSION_NAME}")
+
+        SectionTitle("HESAP")
+        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { confirmLogout = true }, modifier = Modifier.fillMaxWidth()) { Text("Çıkış yap") }
+            Button(
+                onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+            ) { Text("Hesabımı sil") }
+        }
+        Spacer(Modifier.height(100.dp))
+    }
+
+    if (editing) EditProfileDialog(me) { editing = false }
+
+    if (confirmLogout) {
+        AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            title = { Text("Çıkış yapılsın mı?") },
+            text = { Text("Tekrar girişte parolanla eski mesajlarını açabilirsin. Parolanı unutursan mesajlar kurtarılamaz.") },
+            confirmButton = { TextButton(onClick = { confirmLogout = false; Repo.logout() }) { Text("Çıkış yap") } },
+            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("Vazgeç") } },
+        )
+    }
+    if (confirmDelete) DeleteAccountDialog { confirmDelete = false }
+}
+
+@Composable
+private fun EditProfileDialog(me: Me, onClose: () -> Unit) {
+    var name by remember { mutableStateOf(me.name) }
+    var about by remember { mutableStateOf(me.about) }
+    var phone by remember { mutableStateOf(me.phone ?: "") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = { if (!busy) onClose() },
+        title = { Text("Profili düzenle") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, label = { Text("Ad") }, singleLine = true)
+                OutlinedTextField(value = about, onValueChange = { about = it.take(140) }, label = { Text("Hakkımda") }, singleLine = true)
+                OutlinedTextField(
+                    value = phone, onValueChange = { phone = it }, label = { Text("Telefon (isteğe bağlı)") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                )
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !busy && name.isNotBlank(),
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        error = null
+                        try {
+                            Repo.updateProfile(name, about, phone)
+                            onClose()
+                        } catch (e: Exception) {
+                            error = errorText(e)
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+            ) { Text("Kaydet") }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Vazgeç") } },
+    )
+}
+
+@Composable
+private fun DeleteAccountDialog(onClose: () -> Unit) {
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = { if (!busy) onClose() },
+        title = { Text("Hesap silinsin mi?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Hesabın sunucudan silinir ve gruplardan çıkarılırsın. Bu geri alınamaz. Onaylamak için parolanı gir.")
+                OutlinedTextField(
+                    value = password, onValueChange = { password = it }, label = { Text("Parola") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                )
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !busy && password.isNotEmpty(),
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        error = null
+                        try {
+                            Repo.deleteAccount(password)
+                            onClose()
+                        } catch (e: Exception) {
+                            error = errorText(e)
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+            ) { Text("Sil", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Vazgeç") } },
+    )
+}
