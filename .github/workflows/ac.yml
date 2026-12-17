@@ -1,0 +1,17 @@
+name: Zip ac
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  ac:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          unzip -o Vatsabun-proje.zip -x ".github/*" "*/node_modules/*"
+          rm -f Vatsabun-proje.zip vatsabun.zip
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add -A
+          git commit -m "Zip acildi"
+          git push
