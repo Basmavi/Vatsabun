@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
-/** Giriş / kayıt / e-posta doğrulama. mode: 0 giriş, 1 kayıt, 2 doğrulama kodu */
+/** mode: 0 giriş, 1 kayıt, 2 doğrulama kodu, 3 kurtarma (e-posta), 4 kurtarma (kod + yeni parola) */
 @Composable
 fun AuthScreen() {
     var mode by remember { mutableIntStateOf(0) }
@@ -52,6 +52,9 @@ fun AuthScreen() {
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
+    var recKey by remember { mutableStateOf("") }
+    var noKey by remember { mutableStateOf(false) }
+    var ticket by remember { mutableStateOf<Repo.RecoverTicket?>(null) }
     var advanced by remember { mutableStateOf(false) }
     var server by remember { mutableStateOf(Store.serverUrl) }
     var busy by remember { mutableStateOf(false) }
@@ -79,10 +82,10 @@ fun AuthScreen() {
         val em = email.trim()
         when (mode) {
             0 -> {
-                if (em.isEmpty() || password.isEmpty()) { error = "E-posta ve parolayı gir."; return }
+                if (em.isEmpty() || password.isEmpty()) { error = "E-posta (ya da telefon) ve parolayı gir."; return }
                 run {
                     try {
-                        Repo.login(em, password)
+                        Repo.loginAny(em, password)
                     } catch (e: ApiException) {
                         if (e.code == "not_verified") {
                             mode = 2
@@ -99,6 +102,26 @@ fun AuthScreen() {
                     Repo.register(em, password, name, phone)
                     mode = 2
                     info = "$em adresine 6 haneli bir kod gönderdik."
+                }
+            }
+            3 -> {
+                if (!em.contains("@")) { error = "Hesabının e-posta adresini gir."; return }
+                run {
+                    Repo.recoverRequest(em)
+                    mode = 4
+                    info = "Hesap varsa $em adresine 6 haneli bir kod gönderdik."
+                }
+            }
+            4 -> {
+                if (code.trim().length != 6 && ticket == null) { error = "6 haneli kodu gir."; return }
+                if (password.length < 6) { error = "Yeni parola en az 6 karakter olmalı."; return }
+                run {
+                    val t = ticket ?: Repo.recoverCheck(em, code).also { ticket = it }
+                    if (t.backup != null && recKey.isBlank() && !noKey) {
+                        error = "Bu hesapta kurtarma anahtarı var. Anahtarını gir; yoksa aşağıdaki kutuyu işaretle (eski mesajlar kaybolur)."
+                        return@run
+                    }
+                    Repo.recoverFinish(em, t, password, if (t.backup != null && !noKey) recKey else null)
                 }
             }
             else -> {
@@ -131,7 +154,7 @@ fun AuthScreen() {
 
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                when (mode) { 0 -> "Giriş yap"; 1 -> "Hesap oluştur"; else -> "E-postanı doğrula" },
+                when (mode) { 0 -> "Giriş yap"; 1 -> "Hesap oluştur"; 3, 4 -> "Hesabı kurtar"; else -> "E-postanı doğrula" },
                 fontSize = 22.sp, fontWeight = FontWeight.Bold,
             )
 
@@ -142,17 +165,43 @@ fun AuthScreen() {
                 )
             }
             OutlinedTextField(
-                value = email, onValueChange = { email = it }, label = { Text("E-posta") },
-                singleLine = true, enabled = mode != 2, modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                value = email, onValueChange = { email = it },
+                label = { Text(if (mode == 0) "E-posta veya telefon" else "E-posta") },
+                singleLine = true, enabled = mode != 2 && mode != 4, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = if (mode == 0) KeyboardType.Text else KeyboardType.Email),
             )
-            if (mode != 2) {
+            if (mode == 3) {
+                Text(
+                    "E-postana bir kod göndereceğiz. Kurtarma anahtarın varsa tüm mesajların geri gelir; yoksa yeni parolayla hesap sıfırlanır ve eski mesajlar kaybolur.",
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (mode == 4) {
                 OutlinedTextField(
-                    value = password, onValueChange = { password = it }, label = { Text("Parola") },
+                    value = code, onValueChange = { v -> code = v.filter { it.isDigit() }.take(6) },
+                    label = { Text("6 haneli kod") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                )
+            }
+            if (mode != 2 && mode != 3) {
+                OutlinedTextField(
+                    value = password, onValueChange = { password = it },
+                    label = { Text(if (mode == 4) "Yeni parola" else "Parola") },
                     singleLine = true, modifier = Modifier.fillMaxWidth(),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 )
+            }
+            if (mode == 4) {
+                OutlinedTextField(
+                    value = recKey, onValueChange = { recKey = it }, label = { Text("Kurtarma anahtarı") },
+                    singleLine = true, enabled = !noKey, modifier = Modifier.fillMaxWidth(),
+                    supportingText = { Text("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX") },
+                )
+                Row(Modifier.fillMaxWidth().clickable { noKey = !noKey }, verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(checked = noKey, onCheckedChange = { noKey = it })
+                    Text("Anahtarım yok — hesabı sıfırla (eski mesajlar kaybolur)", fontSize = 13.sp)
+                }
             }
             if (mode == 1) {
                 OutlinedTextField(
@@ -182,7 +231,7 @@ fun AuthScreen() {
                 if (busy) {
                     CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
                 } else {
-                    Text(when (mode) { 0 -> "Giriş yap"; 1 -> "Kayıt ol"; else -> "Doğrula" }, fontSize = 16.sp)
+                    Text(when (mode) { 0 -> "Giriş yap"; 1 -> "Kayıt ol"; 3 -> "Kod gönder"; 4 -> "Parolayı yenile"; else -> "Doğrula" }, fontSize = 16.sp)
                 }
             }
 
@@ -196,7 +245,16 @@ fun AuthScreen() {
                     onClick = { mode = 0; error = null; info = null },
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 ) { Text("Geri dön") }
+            } else if (mode == 3 || mode == 4) {
+                TextButton(
+                    onClick = { mode = 0; error = null; info = null; ticket = null; code = ""; password = "" },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) { Text("Geri dön") }
             } else {
+                if (mode == 0) TextButton(
+                    onClick = { mode = 3; error = null; info = null; password = "" },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) { Text("Parolamı unuttum") }
                 TextButton(
                     onClick = { mode = if (mode == 0) 1 else 0; error = null; info = null },
                     modifier = Modifier.align(Alignment.CenterHorizontally),

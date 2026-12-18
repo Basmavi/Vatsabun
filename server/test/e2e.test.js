@@ -305,3 +305,104 @@ test('G5B katmanı: gidiş-dönüş, büyük/Türkçe metin, bozulma reddi', asy
   // tekrarlı metin sıkışır: bit metni yine de 8x'ten küçük kalır
   assert.ok(P.g5bPack(Buffer.from('x'.repeat(3000))).length < 3000 * 2);
 });
+
+test('mesaj düzenle, sil, sabitle, yanıt (yanıt şifreli yükün içinde)', async () => {
+  const a = await signup('edit-a@example.com', 'parola-A-123', 'Ayşe');
+  const b = await signup('edit-b@example.com', 'parola-B-123', 'Bora');
+  const { r, chatKey } = await openDirect(a, b);
+  const chatId = r.json.chatId;
+  const wb = await wsConnect(b.token);
+  const m1 = (await send(a, chatId, chatKey, { t: 'text', text: 'ilk' })).json.message;
+  const m2 = (await send(b, chatId, chatKey, { t: 'text', text: 'cevap', re: { id: m1.id, who: a.user.id, text: 'ilk' } })).json.message;
+  assert.equal((await P.decryptMessage(chatKey, chatId, b.user.id, m2)).re.id, m1.id);
+
+  // düzenleme: yalnız gönderen
+  const enc = await P.encryptMessage(chatKey, chatId, a.user.id, { t: 'text', text: 'düzeltildi' });
+  const evt = waitFor(wb, (e) => e.type === 'message_edit');
+  const ok = await api('PUT', `/api/chats/${chatId}/messages/${m1.id}`, { token: a.token, body: enc });
+  assert.equal(ok.status, 200);
+  assert.ok(ok.json.message.editedAt);
+  assert.equal((await P.decryptMessage(chatKey, chatId, a.user.id, (await evt).message)).text, 'düzeltildi');
+  const bad = await api('PUT', `/api/chats/${chatId}/messages/${m1.id}`, { token: b.token, body: enc });
+  assert.equal(bad.status, 403);
+  const encB = await P.encryptMessage(chatKey, chatId, a.user.id, { t: 'file', id: 'x' });
+  const file = (await send(a, chatId, chatKey, { t: 'file', id: 'x', name: 'a.m4a', mime: 'audio/mp4', size: 1, sha: 'x' }, 'file')).json.message;
+  assert.equal((await api('PUT', `/api/chats/${chatId}/messages/${file.id}`, { token: a.token, body: encB })).status, 400);
+
+  // sabitleme: her üye; sohbet listesinde görünür
+  const pe = waitFor(wb, (e) => e.type === 'pin');
+  assert.equal((await api('PUT', `/api/chats/${chatId}/pin`, { token: a.token, body: { messageId: m1.id } })).status, 200);
+  assert.equal((await pe).messageId, m1.id);
+  let list = (await api('GET', '/api/chats', { token: b.token })).json.chats.find((c) => c.id === chatId);
+  assert.equal(list.pinnedMessageId, m1.id);
+  assert.equal((await api('PUT', `/api/chats/${chatId}/pin`, { token: b.token, body: { messageId: 999999 } })).status, 404);
+
+  // silme: yalnız gönderen; içerik boşalır; sabit kalkar
+  assert.equal((await api('DELETE', `/api/chats/${chatId}/messages/${m1.id}`, { token: b.token })).status, 403);
+  const de = waitFor(wb, (e) => e.type === 'message_delete');
+  const pe2 = waitFor(wb, (e) => e.type === 'pin' && e.messageId === null);
+  assert.equal((await api('DELETE', `/api/chats/${chatId}/messages/${m1.id}`, { token: a.token })).status, 200);
+  const dm = (await de).message;
+  assert.ok(dm.deletedAt); assert.equal(dm.ct, '');
+  await pe2;
+  list = (await api('GET', '/api/chats', { token: b.token })).json.chats.find((c) => c.id === chatId);
+  assert.equal(list.pinnedMessageId, null);
+  const hist = (await api('GET', `/api/chats/${chatId}/messages`, { token: b.token })).json.messages.find((m) => m.id === m1.id);
+  assert.ok(hist.deletedAt);
+  assert.equal((await api('PUT', `/api/chats/${chatId}/messages/${m1.id}`, { token: a.token, body: enc })).status, 409);
+  wb.close();
+});
+
+test('telefonla giriş araması ve hesap kurtarma (kurtarma anahtarıyla / kimlik sıfırlama)', async () => {
+  const a = await signup('rec-a@example.com', 'eskiparola1', 'Rec A', '+905551110000');
+  const b = await signup('rec-b@example.com', 'parolaB123', 'Rec B', null);
+
+  // telefon -> e-posta araması
+  assert.equal((await api('POST', '/api/auth/lookup', { body: { phone: '0 555 111 0000' } })).status, 401);
+  const lk = await api('POST', '/api/auth/lookup', { body: { phone: '+905551110000' } });
+  assert.equal(lk.status, 200); assert.equal(lk.json.email, 'rec-a@example.com');
+  assert.equal((await api('POST', '/api/auth/lookup', { body: { phone: '+905559999999' } })).status, 401);
+
+  // kurtarma anahtarı yedeği
+  const recKey = 'ABCDE-FGHJK-MNPQR-STVWX-YZ234';
+  assert.equal((await api('PUT', '/api/me/recovery', { token: a.token, body: { recoveryBackup: 'x' } })).status, 400);
+  const rb = await P.wrapPrivateKey(recKey, a.id.priv);
+  assert.equal((await api('PUT', '/api/me/recovery', { token: a.token, body: { recoveryBackup: rb } })).status, 200);
+  assert.equal((await api('GET', '/api/me', { token: a.token })).json.hasRecovery, true);
+
+  // ortak bir sohbet
+  const { r } = await openDirect(a, b);
+  assert.equal(r.status, 201);
+
+  // 1) kurtarma anahtarıyla: kimlik korunur, sohbetler kalır
+  assert.equal((await api('POST', '/api/auth/recover/request', { body: { email: 'yok@example.com' } })).status, 200);
+  assert.equal((await api('POST', '/api/auth/recover/request', { body: { email: a.email } })).status, 200);
+  assert.equal((await api('POST', '/api/auth/recover/check', { body: { email: a.email, code: '000000' } })).status, 400);
+  const ck = await api('POST', '/api/auth/recover/check', { body: { email: a.email, code: testInbox.get(a.email) } });
+  assert.equal(ck.status, 200); assert.equal(ck.json.recoveryBackup, rb);
+  const priv = await P.unwrapPrivateKey(recKey, ck.json.recoveryBackup);
+  assert.deepEqual(Buffer.from(priv), Buffer.from(a.id.priv));
+  const fin = await api('POST', '/api/auth/recover/finish', { body: {
+    token: ck.json.token, password: await P.authSecret(a.email, 'yeniparola2'),
+    encPrivateKey: await P.wrapPrivateKey('yeniparola2', priv) } });
+  assert.equal(fin.status, 200, JSON.stringify(fin.json));
+  // jeton tek kullanımlık, eski parola geçersiz, yenisi geçerli
+  assert.equal((await api('POST', '/api/auth/recover/finish', { body: { token: ck.json.token, password: await P.authSecret(a.email, 'x12345678'), encPrivateKey: 'yyyyyyyyyyyy' } })).status, 401);
+  assert.equal((await api('POST', '/api/auth/login', { body: { email: a.email, password: await P.authSecret(a.email, 'eskiparola1') } })).status, 401);
+  const lg = await api('POST', '/api/auth/login', { body: { email: a.email, password: await P.authSecret(a.email, 'yeniparola2') } });
+  assert.equal(lg.status, 200);
+  assert.deepEqual(Buffer.from(await P.unwrapPrivateKey('yeniparola2', lg.json.encPrivateKey)), Buffer.from(a.id.priv));
+  assert.equal((await api('GET', '/api/chats', { token: lg.json.token })).json.chats.length, 1);
+
+  // 2) anahtarsız: kimlik sıfırlanır, sohbetlerden çıkarılır
+  assert.equal((await api('POST', '/api/auth/recover/request', { body: { email: b.email } })).status, 200);
+  const ck2 = await api('POST', '/api/auth/recover/check', { body: { email: b.email, code: testInbox.get(b.email) } });
+  assert.equal(ck2.json.recoveryBackup, null);
+  const nid = await P.generateIdentity();
+  const f2 = await api('POST', '/api/auth/recover/finish', { body: {
+    token: ck2.json.token, password: await P.authSecret(b.email, 'baskaparola9'),
+    publicKey: P.b64(nid.pub), encPrivateKey: await P.wrapPrivateKey('baskaparola9', nid.priv) } });
+  assert.equal(f2.status, 200, JSON.stringify(f2.json));
+  assert.equal(f2.json.user.publicKey, P.b64(nid.pub));
+  assert.equal((await api('GET', '/api/chats', { token: f2.json.token })).json.chats.length, 0);
+});

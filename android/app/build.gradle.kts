@@ -17,10 +17,22 @@ android {
         applicationId = "com.vatsabun.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = prop("BUILD_NUMBER", "1").toInt()
+        versionName = "1.1"
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"${prop("SERVER_URL", "https://vatsabun.example.com")}\"")
+        buildConfigField("int", "BUILD_NUMBER", prop("BUILD_NUMBER", "1"))
+        buildConfigField("String", "GITHUB_REPO", "\"${prop("GITHUB_REPO", "")}\"")
         buildConfigField("String", "CONTACT_EMAIL", "\"${prop("CONTACT_EMAIL", "")}\"")
+    }
+
+    // Sabit imza anahtarı: her derlemede aynı imza olsun ki yeni APK eskisinin üstüne güncelleme olarak kurulsun.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("vatsabun-debug.jks")
+            storePassword = "vatsabun123"
+            keyAlias = "vatsabun"
+            keyPassword = "vatsabun123"
+        }
     }
 
     buildFeatures {

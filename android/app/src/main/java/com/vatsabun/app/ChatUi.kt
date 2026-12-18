@@ -1,10 +1,15 @@
 package com.vatsabun.app
 
 import android.content.ActivityNotFoundException
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +35,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,12 +56,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -96,6 +106,46 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) Repo.sendFile(chatId, uri)
+    }
+    val clipboard = LocalClipboardManager.current
+    var replyTo by remember { mutableStateOf<Msg?>(null) }
+    var editing by remember { mutableStateOf<Msg?>(null) }
+    var menuFor by remember { mutableStateOf<Msg?>(null) }
+    var confirmDelete by remember { mutableStateOf<Msg?>(null) }
+    var showAttach by remember { mutableStateOf(false) }
+
+    fun finishRecording() {
+        val r = Recorder.stop()
+        if (r == null) Repo.notice = "Kayıt çok kısa, gönderilmedi."
+        else Repo.sendFile(chatId, Uri.fromFile(r.first), dur = r.second, nameOverride = "Sesli mesaj.m4a", mimeOverride = "audio/mp4")
+    }
+    fun startRecording() {
+        if (!Recorder.start(ctx)) Repo.notice = "Mikrofon başlatılamadı."
+    }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) startRecording() else Repo.notice = "Sesli mesaj için mikrofon izni gerekli."
+    }
+    DisposableEffect(chatId) {
+        Recorder.onLimit = { if (Recorder.active) finishRecording() }
+        onDispose {
+            Recorder.onLimit = null
+            if (Recorder.active) Recorder.cancel()
+            Player.stop()
+        }
+    }
+    LaunchedEffect(Recorder.active) {
+        while (Recorder.active) {
+            Recorder.tick()
+            delay(250)
+        }
+    }
+
+    fun playVoice(f: FileInfo) {
+        if (Player.playingKey == f.id) { Player.stop(); return }
+        scope.launch {
+            try { Player.toggle(f.id, Repo.fetchFile(chatId, f)) }
+            catch (e: Exception) { Repo.notice = e.message ?: "Ses oynatılamadı." }
+        }
     }
 
     fun openFile(f: FileInfo) {
@@ -154,7 +204,31 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
             }
         }
 
+        val pinned = chat.pinnedMessageId?.let { pid -> msgs.find { it.id == pid && !it.deleted } }
         val rev = remember(msgs) { msgs.asReversed() }
+        fun jumpTo(id: Int) {
+            val i = rev.indexOfFirst { it.id == id }
+            if (i >= 0) scope.launch { listState.animateScrollToItem(i) }
+        }
+        if (pinned != null) {
+            Surface(color = bubbleIn(), shadowElevation = 1.dp) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { jumpTo(pinned.id) }.padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("📌", fontSize = 16.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Sabitlenmiş mesaj", fontSize = 11.sp, color = BrandOrange, fontWeight = FontWeight.Bold)
+                        Text(
+                            pinned.file?.let { Repo.fileLabel(it) } ?: (pinned.text ?: ""),
+                            fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    TextButton(onClick = { Repo.pinMessage(chatId, null) }) { Text("✕") }
+                }
+            }
+        }
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
             state = listState,
@@ -162,7 +236,13 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
         ) {
             items(rev, key = { it.key }) { m ->
-                MsgBubble(chat, m, onFile = { openFile(it) }, onRetry = { Repo.retry(chatId, m) })
+                MsgBubble(
+                    chat, m,
+                    onFile = { if (it.dur > 0) playVoice(it) else openFile(it) },
+                    onRetry = { Repo.retry(chatId, m) },
+                    onMenu = { menuFor = m },
+                    onJump = { jumpTo(it) },
+                )
             }
             item {
                 if (Repo.hasMore[chatId] == true) {
@@ -185,8 +265,43 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
             }
         }
 
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
-            TextButton(onClick = { picker.launch("*/*") }) { Text("📎", fontSize = 22.sp) }
+        // Yanıt / düzenleme çubuğu
+        val bar = editing ?: replyTo
+        if (bar != null && !Recorder.active) {
+            Surface(color = bubbleIn()) {
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (editing != null) "✏️ Mesajı düzenle" else "↩ " + Repo.senderName(chat, bar.senderId),
+                            fontSize = 12.sp, color = BrandOrange, fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            bar.file?.let { Repo.fileLabel(it) } ?: (bar.text ?: ""),
+                            fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = { if (editing != null) { editing = null; input = "" }; replyTo = null }) { Text("✕") }
+                }
+            }
+        }
+
+        if (Recorder.active) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { Recorder.cancel() }) { Text("🗑", fontSize = 22.sp) }
+                Text("🔴", fontSize = 14.sp)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    Repo.fmtDur(Recorder.seconds) + " / " + Repo.fmtDur(Recorder.MAX_SECONDS),
+                    fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
+                )
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).background(BrandBrush).clickable { finishRecording() },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gönder", tint = Color.White) }
+            }
+        } else Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
+            if (editing == null) TextButton(onClick = { showAttach = true }) { Text("📎", fontSize = 22.sp) }
             OutlinedTextField(
                 value = input,
                 onValueChange = {
@@ -200,6 +315,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             )
             Spacer(Modifier.width(6.dp))
+            val hasText = input.isNotBlank()
             Box(
                 Modifier
                     .padding(bottom = 4.dp)
@@ -207,21 +323,93 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                     .clip(CircleShape)
                     .background(BrandBrush)
                     .clickable {
-                        if (input.isNotBlank()) {
-                            Repo.sendText(chatId, input)
-                            input = ""
+                        val ed = editing
+                        when {
+                            hasText && ed != null -> {
+                                Repo.editMessage(chatId, ed, input)
+                                editing = null; input = ""
+                            }
+                            hasText -> {
+                                Repo.sendText(chatId, input, replyTo?.let { Repo.replyRefFor(chat, it) })
+                                input = ""; replyTo = null
+                            }
+                            ed != null -> {}
+                            else -> {
+                                if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startRecording()
+                                else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                            }
                         }
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gönder", tint = Color.White)
+                if (hasText || editing != null) Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gönder", tint = Color.White)
+                else Text("🎤", fontSize = 22.sp)
             }
         }
     }
+
+    // Ek menüsü
+    if (showAttach) {
+        AlertDialog(
+            onDismissRequest = { showAttach = false },
+            title = { Text("Ne göndermek istersin?") },
+            text = {
+                Column {
+                    for ((label, mime) in listOf(
+                        "🖼  Fotoğraf" to "image/*", "🎬  Video" to "video/*",
+                        "🎵  Müzik / ses" to "audio/*", "📄  Belge / diğer dosya" to "*/*",
+                    )) {
+                        Text(
+                            label, fontSize = 17.sp,
+                            modifier = Modifier.fillMaxWidth().clickable { showAttach = false; picker.launch(mime) }.padding(vertical = 12.dp),
+                        )
+                    }
+                    Text("Dosya sınırı 25 MB · sesli mesaj için 🎤 düğmesi (en fazla 5 dk)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { showAttach = false }) { Text("Vazgeç") } },
+        )
+    }
+
+    // Mesaj menüsü (uzun bas)
+    menuFor?.let { m ->
+        val mine = m.senderId == self?.id
+        val pinnedNow = chat.pinnedMessageId == m.id
+        AlertDialog(
+            onDismissRequest = { menuFor = null },
+            title = { Text("Mesaj") },
+            text = {
+                Column {
+                    @Composable
+                    fun item(label: String, onClick: () -> Unit) {
+                        Text(label, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().clickable { menuFor = null; onClick() }.padding(vertical = 12.dp))
+                    }
+                    if (m.id > 0) item("↩  Yanıtla") { editing = null; replyTo = m }
+                    if (m.text != null) item("📋  Kopyala") { clipboard.setText(AnnotatedString(m.text)); Repo.notice = "Kopyalandı." }
+                    if (mine && m.id > 0 && m.text != null) item("✏️  Düzenle") { replyTo = null; editing = m; input = m.text }
+                    if (m.id > 0) item(if (pinnedNow) "📌  Sabitlemeyi kaldır" else "📌  Sabitle") { Repo.pinMessage(chatId, if (pinnedNow) null else m.id) }
+                    if (mine && m.id > 0) item("🗑  Herkesten sil") { confirmDelete = m }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { menuFor = null }) { Text("Kapat") } },
+        )
+    }
+    confirmDelete?.let { m ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("Mesaj silinsin mi?") },
+            text = { Text("Mesaj herkesten silinir. Bu geri alınamaz.") },
+            confirmButton = { TextButton(onClick = { confirmDelete = null; Repo.deleteMessage(chatId, m) }) { Text("Sil") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Vazgeç") } },
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MsgBubble(c: Chat, m: Msg, onFile: (FileInfo) -> Unit, onRetry: () -> Unit) {
+private fun MsgBubble(c: Chat, m: Msg, onFile: (FileInfo) -> Unit, onRetry: () -> Unit, onMenu: () -> Unit, onJump: (Int) -> Unit) {
     val mine = m.senderId == Repo.me?.id
     val file = m.file
     Row(
@@ -232,7 +420,9 @@ private fun MsgBubble(c: Chat, m: Msg, onFile: (FileInfo) -> Unit, onRetry: () -
             color = if (mine) bubbleOut() else bubbleIn(),
             shape = RoundedCornerShape(12.dp, 12.dp, if (mine) 2.dp else 12.dp, if (mine) 12.dp else 2.dp),
             shadowElevation = 1.dp,
-            modifier = Modifier.widthIn(max = 300.dp),
+            modifier = Modifier.widthIn(max = 300.dp).combinedClickable(
+                enabled = !m.deleted && m.id > 0, onClick = {}, onLongClick = onMenu,
+            ),
         ) {
             Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                 if (!mine && c.isGroup) {
@@ -242,13 +432,47 @@ private fun MsgBubble(c: Chat, m: Msg, onFile: (FileInfo) -> Unit, onRetry: () -
                     )
                 }
                 val textColor = MaterialTheme.colorScheme.onSurface
+                m.reply?.let { re ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.padding(bottom = 4.dp).fillMaxWidth().combinedClickable(onClick = { onJump(re.id) }, onLongClick = onMenu),
+                    ) {
+                        Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                            Text("↩ " + re.who, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BrandOrange)
+                            Text(re.text, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
                 when {
+                    m.deleted -> Text("🚫 Bu mesaj silindi", fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
                     m.undecryptable -> Text("🔒 Bu mesaj çözülemedi", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-                    file != null -> Row(
-                        Modifier.clickable(enabled = file.id.isNotEmpty()) { onFile(file) }.padding(vertical = 4.dp),
+                    file != null && file.dur > 0 -> Row(
+                        Modifier.combinedClickable(enabled = file.id.isNotEmpty(), onClick = { onFile(file) }, onLongClick = onMenu).padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("📎", fontSize = 26.sp)
+                        Text(if (Player.playingKey == file.id) "⏸" else "▶️", fontSize = 28.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text("🎤 Sesli mesaj", color = textColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                Repo.fmtDur(file.dur) + if (file.id.isEmpty()) " · yükleniyor…" else "",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp,
+                            )
+                        }
+                    }
+                    file != null -> Row(
+                        Modifier.combinedClickable(enabled = file.id.isNotEmpty(), onClick = { onFile(file) }, onLongClick = onMenu).padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            when {
+                                file.mime.startsWith("image/") -> "🖼"
+                                file.mime.startsWith("video/") -> "🎬"
+                                file.mime.startsWith("audio/") -> "🎵"
+                                else -> "📎"
+                            }, fontSize = 26.sp,
+                        )
                         Spacer(Modifier.width(8.dp))
                         Column {
                             Text(file.name, color = textColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -268,6 +492,9 @@ private fun MsgBubble(c: Chat, m: Msg, onFile: (FileInfo) -> Unit, onRetry: () -
                             modifier = Modifier.clickable(enabled = m.text != null) { onRetry() },
                         )
                         Spacer(Modifier.width(6.dp))
+                    }
+                    if (m.edited && !m.deleted) {
+                        Text("düzenlendi · ", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(fmtTime(m.createdAt), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (mine) {

@@ -79,6 +79,10 @@ fun errorText(e: Throwable): String = when (e) {
         "forbidden" -> "Bu işlem için yetkin yok."
         "too_large" -> "Dosya çok büyük."
         "unknown_user" -> "Kullanıcı bulunamadı."
+        "invalid_keys" -> "Anahtar verisi geçersiz."
+        "deleted" -> "Bu mesaj silinmiş."
+        "not_editable" -> "Bu mesaj düzenlenemez."
+        "not_found" -> "Mesaj bulunamadı."
         "group_full" -> "Grup dolu (en fazla 256 kişi)."
         else -> "Hata: ${e.code}"
     }

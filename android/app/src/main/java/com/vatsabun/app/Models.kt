@@ -31,9 +31,15 @@ data class RawMsg(
     val ct: String,
     val kind: String,
     val createdAt: Long,
+    val editedAt: Long = 0,
+    val deletedAt: Long = 0,
 )
 
-data class FileInfo(val id: String, val name: String, val mime: String, val size: Long, val sha: String)
+/** dur: sesli mesaj süresi (saniye), 0 ise sesli mesaj değil. */
+data class FileInfo(val id: String, val name: String, val mime: String, val size: Long, val sha: String, val dur: Int = 0)
+
+/** Yanıtlanan mesajın şifreli yük içindeki özeti. */
+data class ReplyRef(val id: Int, val who: String, val text: String)
 
 /** Çözülmüş (veya gönderilmekte olan) mesaj. status: 0 gönderiliyor, 1 gönderildi, 2 başarısız. */
 data class Msg(
@@ -47,6 +53,9 @@ data class Msg(
     val status: Int,
     val undecryptable: Boolean = false,
     val clientId: String? = null,
+    val reply: ReplyRef? = null,
+    val edited: Boolean = false,
+    val deleted: Boolean = false,
 )
 
 data class Chat(
@@ -61,6 +70,7 @@ data class Chat(
     val unread: Int,
     val lastMessage: RawMsg?,
     val members: List<Member>,
+    val pinnedMessageId: Int? = null,
 ) {
     val isGroup: Boolean get() = type == "group"
 }

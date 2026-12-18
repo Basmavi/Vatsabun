@@ -21,7 +21,20 @@ birbirlerinin çıktısını çözerek test edilmiştir.
 - Göremez: mesaj ve dosya içeriği, dosya adı, parola, özel anahtar (yalnız parolayla şifreli yedeğini tutar).
 
 ## Bilinen sınırlar
-- **Parolanı unutursan** eski mesajlar kurtarılamaz (anahtar yedeği parolayla açılır). Parola sıfırlama yoktur.
+- **Parolanı unutursan:** e-posta kodu + **kurtarma anahtarı** (25 karakter, istemcide üretilir; özel anahtar yedeği bununla ayrıca şifrelenir) ile her şey geri gelir. Anahtar yoksa hesap yeni kimlikle sıfırlanır; eski mesajlar okunamaz ve kullanıcı eski sohbetlerden çıkarılır.
 - Gruptan çıkarılan biri eski sohbet anahtarını bilir; sunucu ona yeni mesaj vermez ama anahtar döndürme (rotation) yoktur.
 - Sunucu işletmecisi teorik olarak bir kullanıcının açık anahtarını değiştirip araya girebilir; bunu fark etmenin yolu sohbet bilgisindeki **güvenlik kodunu** karşılaştırmaktır.
 - Mesaj zaman damgası ve gönderen bilgisi şifreli değildir (sunucunun düzgün yönlendirmesi için).
+
+## Mesaj işlemleri (v2 eki)
+- `PUT /api/chats/:id/messages/:mid` `{iv,ct}`: gönderen, yalnız metin mesajı düzenler; WS `message_edit`.
+- `DELETE /api/chats/:id/messages/:mid`: gönderen herkesten siler (iv/ct boşaltılır, `deletedAt`); WS `message_delete`.
+- `PUT /api/chats/:id/pin` `{messageId|null}`: sohbette tek sabit mesaj; WS `pin`.
+- Yanıt: şifreli yükün içinde `"re":{id,who,text}` (sunucu görmez). Sesli mesaj: `audio/mp4` dosya + yükte `"dur"` (sn, en fazla 300).
+
+## v1.1 eki: telefonla giriş ve hesap kurtarma
+- `POST /api/auth/lookup {phone}` → `{email}` (parola türetmek için e-posta gerekir; hız sınırlı).
+- `POST /api/auth/recover/request {email}` → kod gönderir (hesap var mı belli etmez).
+- `POST /api/auth/recover/check {email,code}` → 15 dk'lık tek kullanımlık jeton + `recoveryBackup`.
+- `POST /api/auth/recover/finish {token,password,encPrivateKey[,publicKey]}`: `publicKey` yoksa kimlik korunur, varsa sıfırlanır.
+- `PUT /api/me/recovery {recoveryBackup}`: kurtarma anahtarıyla şifreli özel anahtar (`v2.…` biçimi).

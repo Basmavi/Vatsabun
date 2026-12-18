@@ -44,6 +44,21 @@ object Crypto {
     fun sha512Hex(b: ByteArray): String = hex(sha512(b))
     fun randomBytes(n: Int): ByteArray = ByteArray(n).also { rng.nextBytes(it) }
 
+    private const val RK_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  // 32 harf: karışan 0/O/1/I yok
+
+    /** Kurtarma anahtarı: 25 karakter (125 bit), "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX". */
+    fun generateRecoveryKey(): String {
+        val sb = StringBuilder()
+        for (i in 0 until 25) {
+            if (i > 0 && i % 5 == 0) sb.append('-')
+            sb.append(RK_ALPHABET[rng.nextInt(32)])
+        }
+        return sb.toString()
+    }
+
+    /** Girilen anahtarı normalleştirir (büyük harf, tire/boşluk yok). */
+    fun normalizeRecoveryKey(k: String): String = k.uppercase().filter { it in RK_ALPHABET }
+
     private fun hmac(key: ByteArray, vararg parts: ByteArray): ByteArray {
         val mac = Mac.getInstance("HmacSHA512")
         mac.init(SecretKeySpec(key, "HmacSHA512"))

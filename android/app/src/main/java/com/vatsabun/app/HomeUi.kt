@@ -91,11 +91,33 @@ fun HomeScreen(onOpenChat: (String) -> Unit, onNewChat: () -> Unit, onNewGroup: 
             }
         },
     ) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize()) {
-            when (tab) {
-                0 -> ChatList(groupsOnly = false, onOpenChat = onOpenChat)
-                1 -> ChatList(groupsOnly = true, onOpenChat = onOpenChat)
-                else -> InfoTab()
+        androidx.compose.runtime.LaunchedEffect(Unit) { Updater.check() }
+        var askedRecovery by rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+        if (Repo.hasRecovery == false && !askedRecovery) RecoveryKeyDialog { askedRecovery = true }
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            val upd = Updater.url
+            if (upd != null) {
+                val uri = androidx.compose.ui.platform.LocalUriHandler.current
+                Row(
+                    Modifier.fillMaxWidth().background(BrandOrange)
+                        .clickable { try { uri.openUri(upd) } catch (_: Exception) { Repo.notice = "Bağlantı açılamadı." } }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("⬆️", fontSize = 18.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Yeni sürüm var (${Updater.latest}). İndirmek için dokun.",
+                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (tab) {
+                    0 -> ChatList(groupsOnly = false, onOpenChat = onOpenChat)
+                    1 -> ChatList(groupsOnly = true, onOpenChat = onOpenChat)
+                    else -> InfoTab()
+                }
             }
         }
     }

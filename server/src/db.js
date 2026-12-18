@@ -65,6 +65,10 @@ CREATE TABLE IF NOT EXISTS files (
   created_at  DOUBLE PRECISION NOT NULL
 );
 CREATE INDEX IF NOT EXISTS files_chat_idx ON files(chat_id);
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS edited_at DOUBLE PRECISION;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS deleted_at DOUBLE PRECISION;
+ALTER TABLE chats ADD COLUMN IF NOT EXISTS pinned_message_id INT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_backup TEXT;
 `;
 
 let impl = null;

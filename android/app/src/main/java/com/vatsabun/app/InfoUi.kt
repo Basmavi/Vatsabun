@@ -73,6 +73,20 @@ fun InfoTab() {
         InfoRow("Anahtar paylaşımı", "ECDH P-384 + HKDF-SHA512")
         InfoRow("Bütünlük", "Dosyalar SHA-512 ile doğrulanır; parolan sunucuya gönderilmez (PBKDF2-SHA512)")
 
+        SectionTitle("HESAP KURTARMA")
+        var showRecovery by remember { mutableStateOf(false) }
+        InfoRow(
+            "Kurtarma anahtarı",
+            if (Repo.hasRecovery == true) "Oluşturuldu. Parolanı unutursan e-posta kodu + anahtarınla tüm mesajların geri gelir."
+            else "Henüz yok. Parolanı unutursan mesajların kurtarılamaz; bir anahtar oluşturmanı öneririz.",
+        )
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Button(onClick = { showRecovery = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (Repo.hasRecovery == true) "Yeni kurtarma anahtarı oluştur" else "Kurtarma anahtarı oluştur")
+            }
+        }
+        if (showRecovery) RecoveryKeyDialog { showRecovery = false }
+
         SectionTitle("GÖRÜNÜM")
         val themes = listOf("Sistem" to 0, "Açık" to 1, "Koyu" to 2)
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -103,6 +117,24 @@ fun InfoTab() {
         SectionTitle("İLETİŞİM")
         if (BuildConfig.CONTACT_EMAIL.isNotEmpty()) InfoRow("Geliştirici", BuildConfig.CONTACT_EMAIL)
         InfoRow("Sürüm", "Vatsabun ${BuildConfig.VERSION_NAME}")
+        val updScope = androidx.compose.runtime.rememberCoroutineScope()
+        val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Button(
+                onClick = {
+                    val u = Updater.url
+                    if (u != null) { try { uriHandler.openUri(u) } catch (_: Exception) { } }
+                    else updScope.launch {
+                        Repo.notice = when (Updater.check(force = true)) {
+                            true -> "Yeni sürüm var! Üstteki banda dokun."
+                            false -> "Uygulama güncel."
+                            null -> "Güncelleme denetlenemedi (depo herkese açık olmalı)."
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (Updater.url != null) "Yeni sürümü indir (${Updater.latest})" else if (Updater.checking) "Denetleniyor…" else "Güncellemeleri denetle") }
+        }
 
         SectionTitle("HESAP")
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -214,5 +246,43 @@ private fun DeleteAccountDialog(onClose: () -> Unit) {
             ) { Text("Sil", color = MaterialTheme.colorScheme.error) }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Vazgeç") } },
+    )
+}
+
+/** Kurtarma anahtarı üretir ve bir kez gösterir. */
+@Composable
+fun RecoveryKeyDialog(onClose: () -> Unit) {
+    var key by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    AlertDialog(
+        onDismissRequest = { if (key == null) onClose() },
+        title = { Text(if (key == null) "Kurtarma anahtarı" else "Anahtarını kaydet!") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (key == null) {
+                    Text("Parolanı unutursan bu anahtar ve e-posta kodunla hesabını mesajlarınla birlikte geri açarsın. Anahtarı sunucu bilmez; kaybedersen yeniden üretmen gerekir. Yeni anahtar üretince eskisi geçersiz olur.")
+                } else {
+                    Text(key!!, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text("Bunu bir yere yaz ya da kopyalayıp güvenli bir yerde sakla. Bir daha gösterilmez.", fontSize = 13.sp)
+                    TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(key!!)); Repo.notice = "Kopyalandı." }) { Text("📋 Kopyala") }
+                }
+                err?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+            }
+        },
+        confirmButton = {
+            if (key == null) {
+                TextButton(enabled = !busy, onClick = {
+                    busy = true; err = null
+                    scope.launch {
+                        try { key = Repo.createRecoveryKey() } catch (e: Exception) { err = errorText(e) }
+                        busy = false
+                    }
+                }) { Text(if (busy) "Üretiliyor…" else "Oluştur") }
+            } else TextButton(onClick = onClose) { Text("Kaydettim") }
+        },
+        dismissButton = { if (key == null) TextButton(onClick = onClose) { Text("Sonra") } },
     )
 }

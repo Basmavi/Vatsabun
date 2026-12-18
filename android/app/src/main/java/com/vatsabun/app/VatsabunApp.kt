@@ -6,6 +6,7 @@ class VatsabunApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Notifier.createChannels(this)
+        Sounds.init(this)
         Repo.init(this)
     }
 }

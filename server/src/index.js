@@ -65,10 +65,11 @@ function pushTo(uids, obj) {
 
 // ---------- veri yardımcıları ----------
 const publicUser = (u) => ({ id: u.id, name: u.name, about: u.about, publicKey: u.pub_key });
-const selfUser = (u) => ({ ...publicUser(u), email: u.email, phone: u.phone || null });
+const selfUser = (u) => ({ ...publicUser(u), email: u.email, phone: u.phone || null, hasRecovery: !!u.recovery_backup });
 const msgOut = (m) => ({
   id: m.id, chatId: m.chat_id, senderId: m.sender_id, clientId: m.client_id,
   iv: m.iv, ct: m.ct, kind: m.kind, createdAt: m.created_at,
+  editedAt: m.edited_at || null, deletedAt: m.deleted_at || null,
 });
 
 async function getMember(chatId, uid) {
@@ -201,11 +202,91 @@ app.post('/api/auth/login', rateLimit('login', 40, 15 * 60 * 1000), ah(async (re
   res.json(await session(u));
 }));
 
+// Telefon numarasıyla girişte istemci, parola türetmek için hesabın e-postasına ihtiyaç duyar.
+// (Not: numarayı bilen biri hesabın e-postasını öğrenebilir; sıkı hız sınırı uygulanır.)
+app.post('/api/auth/lookup', rateLimit('lookup', 10, 15 * 60 * 1000), ah(async (req, res) => {
+  const phone = normPhone((req.body || {}).phone);
+  if (!phone) return res.status(401).json({ error: 'wrong_credentials' });
+  const u = (await db.query('SELECT email FROM users WHERE phone=$1 AND verified=TRUE', [phone])).rows[0];
+  if (!u) return res.status(401).json({ error: 'wrong_credentials' });
+  res.json({ email: u.email });
+}));
+
+// ----- hesap kurtarma -----
+app.post('/api/auth/recover/request', rateLimit('recreq', 10, 15 * 60 * 1000), ah(async (req, res) => {
+  const email = normEmail((req.body || {}).email);
+  const u = (await db.query('SELECT verified FROM users WHERE email=$1', [email])).rows[0];
+  if (u && u.verified) {
+    const c = (await db.query('SELECT sent_at FROM email_codes WHERE email=$1', [email])).rows[0];
+    if (c && now() - c.sent_at < CODE_COOLDOWN_MS) return res.status(429).json({ error: 'too_soon' });
+    try { await issueCode(email); } catch (e) { console.error('[mail]', e.message); return res.status(502).json({ error: 'mail_failed' }); }
+  }
+  res.json({ ok: true }); // hesap var mı yok mu belli etme
+}));
+
+// Kodu doğrular; kısa ömürlü kurtarma jetonu ve (varsa) kurtarma yedeğini verir.
+app.post('/api/auth/recover/check', rateLimit('reccheck', 30, 15 * 60 * 1000), ah(async (req, res) => {
+  const email = normEmail((req.body || {}).email);
+  const code = cleanText((req.body || {}).code, 12);
+  const u = (await db.query('SELECT * FROM users WHERE email=$1 AND verified=TRUE', [email])).rows[0];
+  const c = (await db.query('SELECT * FROM email_codes WHERE email=$1', [email])).rows[0];
+  if (!u || !c) return res.status(400).json({ error: 'invalid_code' });
+  if (c.expires_at < now()) return res.status(400).json({ error: 'code_expired' });
+  if (c.attempts >= MAX_CODE_ATTEMPTS) return res.status(429).json({ error: 'too_many_attempts' });
+  const given = Buffer.from(sha512hex(`${email}|${code}`), 'hex');
+  if (!crypto.timingSafeEqual(given, Buffer.from(c.code_hash, 'hex'))) {
+    await db.query('UPDATE email_codes SET attempts = attempts + 1 WHERE email=$1', [email]);
+    return res.status(400).json({ error: 'invalid_code' });
+  }
+  await db.query('DELETE FROM email_codes WHERE email=$1', [email]);
+  res.json({ token: sign({ uid: u.id, typ: 'recover', ph: u.pass_hash.slice(0, 16) }, 15 * 60), recoveryBackup: u.recovery_backup || null });
+}));
+
+// Yeni parolayı kaydeder. publicKey verilirse kimlik SIFIRLANIR: eski mesajlar okunamaz, kullanıcı sohbetlerden çıkarılır.
+app.post('/api/auth/recover/finish', rateLimit('recfin', 10, 15 * 60 * 1000), ah(async (req, res) => {
+  const b = req.body || {};
+  const p = verify(b.token);
+  if (!p || p.typ !== 'recover') return res.status(401).json({ error: 'unauthorized' });
+  const u = (await db.query('SELECT * FROM users WHERE id=$1', [p.uid])).rows[0];
+  if (!u || u.pass_hash.slice(0, 16) !== p.ph) return res.status(401).json({ error: 'unauthorized' }); // jeton tek kullanımlık
+  if (!isHex128(b.password)) return res.status(400).json({ error: 'invalid_password' });
+  if (typeof b.encPrivateKey !== 'string' || b.encPrivateKey.length < 10 || b.encPrivateKey.length > 4000) {
+    return res.status(400).json({ error: 'invalid_keys' });
+  }
+  const { salt, hash } = await hashPassword(b.password);
+  if (b.publicKey !== undefined) {
+    if (!isB64(b.publicKey, 400)) return res.status(400).json({ error: 'invalid_keys' });
+    await db.query('UPDATE users SET pass_salt=$2, pass_hash=$3, pub_key=$4, enc_priv=$5, recovery_backup=NULL WHERE id=$1',
+      [u.id, salt, hash, b.publicKey, b.encPrivateKey]);
+    const chats = (await db.query('SELECT chat_id FROM chat_members WHERE user_id=$1', [u.id])).rows.map((x) => x.chat_id);
+    await db.query('DELETE FROM chat_members WHERE user_id=$1', [u.id]);
+    for (const cid of chats) {
+      const left = await memberIds(cid);
+      if (left.length === 0) await db.query('DELETE FROM chats WHERE id=$1', [cid]);
+      else pushTo(left, { type: 'chat_updated', chatId: cid });
+    }
+    const set = sockets.get(u.id);
+    if (set) for (const w of set) w.close(4003, 'reset');
+  } else {
+    await db.query('UPDATE users SET pass_salt=$2, pass_hash=$3, enc_priv=$4 WHERE id=$1', [u.id, salt, hash, b.encPrivateKey]);
+  }
+  const nu = (await db.query('SELECT * FROM users WHERE id=$1', [u.id])).rows[0];
+  res.json(await session(nu));
+}));
+
 // ----- profil -----
 app.get('/api/me', requireAuth, ah(async (req, res) => {
   const u = (await db.query('SELECT * FROM users WHERE id=$1', [req.uid])).rows[0];
   if (!u) return res.status(401).json({ error: 'unauthorized' });
   res.json(selfUser(u));
+}));
+
+// Kurtarma anahtarıyla şifrelenmiş özel anahtar yedeği (sunucu içeriği çözemez).
+app.put('/api/me/recovery', requireAuth, ah(async (req, res) => {
+  const rb = (req.body || {}).recoveryBackup;
+  if (typeof rb !== 'string' || rb.length < 10 || rb.length > 4000) return res.status(400).json({ error: 'invalid_keys' });
+  await db.query('UPDATE users SET recovery_backup=$2 WHERE id=$1', [req.uid, rb]);
+  res.json({ ok: true });
 }));
 
 app.put('/api/me', requireAuth, ah(async (req, res) => {
@@ -268,14 +349,14 @@ app.get('/api/chats', requireAuth, ah(async (req, res) => {
   const uid = req.uid;
   const mine = `SELECT chat_id FROM chat_members WHERE user_id=$1`;
   const chats = (await db.query(
-    `SELECT c.id, c.type, c.name, c.created_by, c.created_at, m.wrapped_key, m.wrapped_by, m.last_read_id,
+    `SELECT c.id, c.type, c.name, c.created_by, c.created_at, c.pinned_message_id, m.wrapped_key, m.wrapped_by, m.last_read_id,
             (SELECT pub_key FROM users WHERE id = m.wrapped_by) AS wrapped_by_pub
        FROM chats c JOIN chat_members m ON m.chat_id=c.id WHERE m.user_id=$1`, [uid])).rows;
   const members = (await db.query(
     `SELECT cm.chat_id, cm.user_id, cm.role, cm.last_read_id, u.name, u.about, u.pub_key
        FROM chat_members cm JOIN users u ON u.id=cm.user_id WHERE cm.chat_id IN (${mine})`, [uid])).rows;
   const last = (await db.query(
-    `SELECT DISTINCT ON (chat_id) id, chat_id, sender_id, client_id, iv, ct, kind, created_at
+    `SELECT DISTINCT ON (chat_id) id, chat_id, sender_id, client_id, iv, ct, kind, created_at, edited_at, deleted_at
        FROM messages WHERE chat_id IN (${mine}) ORDER BY chat_id, id DESC`, [uid])).rows;
   const unread = (await db.query(
     `SELECT m.chat_id, COUNT(*)::int AS n FROM messages m
@@ -291,6 +372,7 @@ app.get('/api/chats', requireAuth, ah(async (req, res) => {
     id: c.id, type: c.type, name: c.name, createdBy: c.created_by, createdAt: c.created_at,
     wrappedKey: c.wrapped_key, wrappedBy: c.wrapped_by, wrappedByPublicKey: c.wrapped_by_pub || null, lastReadId: c.last_read_id,
     unread: unrBy[c.id] || 0,
+    pinnedMessageId: c.pinned_message_id || null,
     lastMessage: lastBy[c.id] ? msgOut(lastBy[c.id]) : null,
     members: (mem[c.id] || []).map((m) => ({
       id: m.user_id, name: m.name, about: m.about, publicKey: m.pub_key, role: m.role,
@@ -437,6 +519,60 @@ app.post('/api/chats/:id/messages', requireAuth, rateLimit('send', 600, 10 * 60 
   const out = msgOut(row);
   if (!duplicate) pushTo(await memberIds(chatId), { type: 'message', message: out });
   res.status(duplicate ? 200 : 201).json({ message: out });
+}));
+
+// ----- mesaj düzenle / sil / sabitle -----
+// Düzenleme: yalnızca gönderen, yalnızca metin mesajı. İçerik yine istemcide şifrelenir.
+app.put('/api/chats/:id/messages/:mid', requireAuth, rateLimit('edit', 300, 10 * 60 * 1000), ah(async (req, res) => {
+  const chatId = req.params.id, mid = parseInt(req.params.mid, 10);
+  if (!(await getMember(chatId, req.uid))) return res.status(403).json({ error: 'forbidden' });
+  const b = req.body || {};
+  if (!(mid > 0) || !isB64(b.iv, 32) || !isB64(b.ct, 200000)) return res.status(400).json({ error: 'invalid_message' });
+  const cur = (await db.query('SELECT * FROM messages WHERE id=$1 AND chat_id=$2', [mid, chatId])).rows[0];
+  if (!cur) return res.status(404).json({ error: 'not_found' });
+  if (cur.sender_id !== req.uid) return res.status(403).json({ error: 'forbidden' });
+  if (cur.deleted_at) return res.status(409).json({ error: 'deleted' });
+  if (cur.kind !== 'text') return res.status(400).json({ error: 'not_editable' });
+  const row = (await db.query('UPDATE messages SET iv=$1, ct=$2, edited_at=$3 WHERE id=$4 RETURNING *', [b.iv, b.ct, now(), mid])).rows[0];
+  const out = msgOut(row);
+  pushTo(await memberIds(chatId), { type: 'message_edit', message: out });
+  res.json({ message: out });
+}));
+
+// Silme: herkesten silinir (gönderen). İçerik boşaltılır, kayıt "silindi" işareti olarak kalır.
+app.delete('/api/chats/:id/messages/:mid', requireAuth, ah(async (req, res) => {
+  const chatId = req.params.id, mid = parseInt(req.params.mid, 10);
+  if (!(await getMember(chatId, req.uid))) return res.status(403).json({ error: 'forbidden' });
+  const cur = (await db.query('SELECT * FROM messages WHERE id=$1 AND chat_id=$2', [mid, chatId])).rows[0];
+  if (!cur) return res.status(404).json({ error: 'not_found' });
+  if (cur.sender_id !== req.uid) return res.status(403).json({ error: 'forbidden' });
+  const row = (await db.query("UPDATE messages SET iv='', ct='', deleted_at=COALESCE(deleted_at,$1) WHERE id=$2 RETURNING *", [now(), mid])).rows[0];
+  const ids = await memberIds(chatId);
+  pushTo(ids, { type: 'message_delete', message: msgOut(row) });
+  const ch = (await db.query('SELECT pinned_message_id FROM chats WHERE id=$1', [chatId])).rows[0];
+  if (ch && ch.pinned_message_id === mid) {
+    await db.query('UPDATE chats SET pinned_message_id=NULL WHERE id=$1', [chatId]);
+    pushTo(ids, { type: 'pin', chatId, messageId: null });
+  }
+  res.json({ ok: true });
+}));
+
+// Sabitle: sohbetin her üyesi tek bir mesaj sabitleyebilir; messageId=null sabitlemeyi kaldırır.
+app.put('/api/chats/:id/pin', requireAuth, ah(async (req, res) => {
+  const chatId = req.params.id;
+  if (!(await getMember(chatId, req.uid))) return res.status(403).json({ error: 'forbidden' });
+  const raw = (req.body || {}).messageId;
+  let mid = null;
+  if (raw !== null && raw !== undefined) {
+    mid = parseInt(raw, 10);
+    if (!(mid > 0)) return res.status(400).json({ error: 'invalid_value' });
+    const m = (await db.query('SELECT deleted_at FROM messages WHERE id=$1 AND chat_id=$2', [mid, chatId])).rows[0];
+    if (!m) return res.status(404).json({ error: 'not_found' });
+    if (m.deleted_at) return res.status(409).json({ error: 'deleted' });
+  }
+  await db.query('UPDATE chats SET pinned_message_id=$1 WHERE id=$2', [mid, chatId]);
+  pushTo(await memberIds(chatId), { type: 'pin', chatId, messageId: mid });
+  res.json({ ok: true, messageId: mid });
 }));
 
 app.post('/api/chats/:id/read', requireAuth, ah(async (req, res) => {

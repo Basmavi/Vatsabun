@@ -13,12 +13,22 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 
 object Notifier {
-    const val CH_MSG = "messages"
+    const val CH_MSG = "messages_v2"
     const val CH_SVC = "service"
 
     fun createChannels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        val msg = NotificationChannel(CH_MSG, "Mesajlar", NotificationManager.IMPORTANCE_HIGH)
+        nm.deleteNotificationChannel("messages")  // eski, sessiz kanal
+        val msg = NotificationChannel(CH_MSG, "Mesajlar", NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(
+                android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION),
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
+            )
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0, 250, 150, 250)
+        }
         val svc = NotificationChannel(CH_SVC, "Arka plan bağlantısı", NotificationManager.IMPORTANCE_MIN)
         nm.createNotificationChannel(msg)
         nm.createNotificationChannel(svc)

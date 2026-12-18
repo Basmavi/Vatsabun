@@ -104,8 +104,15 @@ object Repo {
         }
     }
 
+    /** Hesapta kurtarma anahtarı yedeği var mı (null: bilinmiyor). */
+    var hasRecovery by mutableStateOf<Boolean?>(null)
+
     private fun afterSignIn() {
         scope.launch {
+            try {
+                val r = withContext(io) { Api.request("GET", "/api/me") }
+                hasRecovery = JSONObject(r.text).optBoolean("hasRecovery", false)
+            } catch (_: Exception) { }
             refreshChats()
             connectWs()
             applyBackground()
@@ -179,6 +186,16 @@ object Repo {
         completeSignIn(JSONObject(res.text), password)
     }
 
+    /** Giriş: e-posta ya da telefon numarası. */
+    suspend fun loginAny(id: String, password: String) {
+        val t = id.trim()
+        val email = if (t.contains("@")) t else {
+            val r = withContext(io) { Api.request("POST", "/api/auth/lookup", JSONObject().put("phone", t)) }
+            JSONObject(r.text).getString("email")
+        }
+        login(email, password)
+    }
+
     suspend fun login(email: String, password: String) {
         val secret = withContext(Dispatchers.Default) { Crypto.authSecret(email, password) }
         val res = withContext(io) {
@@ -207,6 +224,52 @@ object Repo {
         if (u.isNull("phone")) null else u.optString("phone", "").ifEmpty { null },
         u.optString("about", ""), u.getString("publicKey"),
     )
+
+    // ----- hesap kurtarma -----
+    /** Kurtarma anahtarı üretir, özel anahtarı onunla şifreleyip sunucuya yedekler. Anahtarı döndürür (bir kez gösterilir). */
+    suspend fun createRecoveryKey(): String {
+        val p = priv ?: throw IllegalStateException("Oturum yok")
+        val key = Crypto.generateRecoveryKey()
+        val backup = withContext(Dispatchers.Default) { Crypto.wrapPrivateKey(Crypto.normalizeRecoveryKey(key), p) }
+        withContext(io) { Api.request("PUT", "/api/me/recovery", JSONObject().put("recoveryBackup", backup)) }
+        hasRecovery = true
+        return key
+    }
+
+    suspend fun recoverRequest(email: String) {
+        withContext(io) { Api.request("POST", "/api/auth/recover/request", JSONObject().put("email", email.trim())) }
+    }
+
+    class RecoverTicket(val token: String, val backup: String?)
+
+    suspend fun recoverCheck(email: String, code: String): RecoverTicket {
+        val r = withContext(io) {
+            Api.request("POST", "/api/auth/recover/check", JSONObject().put("email", email.trim()).put("code", code.trim()))
+        }
+        val j = JSONObject(r.text)
+        return RecoverTicket(j.getString("token"), if (j.isNull("recoveryBackup")) null else j.getString("recoveryBackup"))
+    }
+
+    /** recoveryKey doluysa kimlik korunur; boşsa (reset) yeni kimlik üretilir ve eski mesajlar kaybolur. */
+    suspend fun recoverFinish(email: String, t: RecoverTicket, newPassword: String, recoveryKey: String?) {
+        val body = JSONObject().put("token", t.token)
+        val enc: String
+        if (recoveryKey != null && t.backup != null) {
+            val priv0 = withContext(Dispatchers.Default) {
+                try { Crypto.unwrapPrivateKey(Crypto.normalizeRecoveryKey(recoveryKey), t.backup) }
+                catch (e: Exception) { throw IllegalStateException("Kurtarma anahtarı hatalı.") }
+            }
+            enc = withContext(Dispatchers.Default) { Crypto.wrapPrivateKey(newPassword, priv0) }
+        } else {
+            val id = withContext(Dispatchers.Default) { Crypto.generateIdentity() }
+            enc = withContext(Dispatchers.Default) { Crypto.wrapPrivateKey(newPassword, id.priv) }
+            body.put("publicKey", Crypto.b64(id.pub))
+        }
+        body.put("password", withContext(Dispatchers.Default) { Crypto.authSecret(email, newPassword) })
+        body.put("encPrivateKey", enc)
+        val res = withContext(io) { Api.request("POST", "/api/auth/recover/finish", body) }
+        completeSignIn(JSONObject(res.text), newPassword)
+    }
 
     suspend fun updateProfile(name: String, about: String, phone: String) {
         val body = JSONObject().put("name", name.trim()).put("about", about.trim()).put("phone", phone.trim())
@@ -265,6 +328,8 @@ object Repo {
         ct = j.getString("ct"),
         kind = j.optString("kind", "text"),
         createdAt = j.optDouble("createdAt", 0.0).toLong(),
+        editedAt = if (j.isNull("editedAt")) 0 else j.optDouble("editedAt", 0.0).toLong(),
+        deletedAt = if (j.isNull("deletedAt")) 0 else j.optDouble("deletedAt", 0.0).toLong(),
     )
 
     private fun parseChat(j: JSONObject): Chat {
@@ -293,6 +358,7 @@ object Repo {
             unread = j.optInt("unread", 0),
             lastMessage = if (lm != null) parseRaw(lm) else null,
             members = members,
+            pinnedMessageId = if (j.isNull("pinnedMessageId") || !j.has("pinnedMessageId")) null else j.optInt("pinnedMessageId"),
         )
     }
 
@@ -361,19 +427,25 @@ object Repo {
             key = raw.clientId ?: "s${raw.id}", id = raw.id, chatId = raw.chatId, senderId = raw.senderId,
             createdAt = raw.createdAt, text = null, file = null, status = 1, undecryptable = true, clientId = raw.clientId,
         )
+        if (raw.deletedAt > 0) return Msg(
+            key = raw.clientId ?: "s${raw.id}", id = raw.id, chatId = raw.chatId, senderId = raw.senderId,
+            createdAt = raw.createdAt, text = null, file = null, status = 1, clientId = raw.clientId, deleted = true,
+        )
         if (key == null) return bad()
         return try {
             val j = JSONObject(Crypto.decryptMessage(key, raw.chatId, raw.senderId, raw.iv, raw.ct))
             val file = if (j.optString("t") == "file") {
                 FileInfo(
                     j.getString("id"), j.optString("name", "dosya"), j.optString("mime", "application/octet-stream"),
-                    j.optLong("size", 0), j.optString("sha", ""),
+                    j.optLong("size", 0), j.optString("sha", ""), j.optInt("dur", 0),
                 )
             } else null
             Msg(
                 key = raw.clientId ?: "s${raw.id}", id = raw.id, chatId = raw.chatId, senderId = raw.senderId,
                 createdAt = raw.createdAt, text = if (file == null) j.optString("text", "") else null,
                 file = file, status = 1, clientId = raw.clientId,
+                reply = j.optJSONObject("re")?.let { ReplyRef(it.optInt("id"), it.optString("who"), it.optString("text")) },
+                edited = raw.editedAt > 0,
             )
         } catch (e: Exception) {
             bad()
@@ -409,7 +481,8 @@ object Repo {
     /** Listede gösterilecek son mesaj özeti (çözülmüş). */
     fun preview(c: Chat): String {
         val lm = c.lastMessage ?: return "Sohbet başladı"
-        val m = previewCache[lm.id] ?: toMsg(lm).also { if (!it.undecryptable) previewCache[lm.id] = it }
+        val ck = lm.id * 4 + (if (lm.deletedAt > 0) 2 else 0) + (if (lm.editedAt > 0) 1 else 0)
+        val m = previewCache[ck] ?: toMsg(lm).also { if (!it.undecryptable) previewCache[ck] = it }
         val who = when {
             lm.senderId == me?.id -> "Sen: "
             c.isGroup -> senderName(c, lm.senderId).substringBefore(' ') + ": "
@@ -417,8 +490,9 @@ object Repo {
         }
         val file = m.file
         val body = when {
+            m.deleted -> "🚫 Bu mesaj silindi"
             m.undecryptable -> "🔒 Şifreli mesaj"
-            file != null -> "📎 " + file.name
+            file != null -> fileLabel(file)
             else -> m.text ?: ""
         }
         return who + body
@@ -428,23 +502,96 @@ object Repo {
         chats = chats.map { if (it.id == chatId) f(it) else it }
     }
 
-    fun sendText(chatId: String, text: String) {
+    fun fileLabel(f: FileInfo): String = when {
+        f.dur > 0 -> "🎤 Sesli mesaj (" + fmtDur(f.dur) + ")"
+        f.mime.startsWith("image/") -> "🖼 Fotoğraf"
+        f.mime.startsWith("video/") -> "🎬 Video"
+        f.mime.startsWith("audio/") -> "🎵 " + f.name
+        else -> "📎 " + f.name
+    }
+
+    fun fmtDur(s: Int): String = "%d:%02d".format(s / 60, s % 60)
+
+    /** Yanıt kısa özeti: metin ya da dosya etiketi. */
+    fun replyRefFor(c: Chat, m: Msg): ReplyRef {
+        val body = m.file?.let { fileLabel(it) } ?: (m.text ?: "")
+        return ReplyRef(m.id, senderName(c, m.senderId), body.take(120))
+    }
+
+    private fun textBody(t: String, re: ReplyRef?): JSONObject {
+        val o = JSONObject().put("t", "text").put("text", t)
+        if (re != null) o.put("re", JSONObject().put("id", re.id).put("who", re.who).put("text", re.text))
+        return o
+    }
+
+    fun sendText(chatId: String, text: String, reply: ReplyRef? = null) {
         val t = text.trim()
         val self = me ?: return
         if (t.isEmpty()) return
         val cid = UUID.randomUUID().toString()
         upsert(
             chatId,
-            Msg(cid, 0, chatId, self.id, System.currentTimeMillis(), t, null, 0, clientId = cid),
+            Msg(cid, 0, chatId, self.id, System.currentTimeMillis(), t, null, 0, clientId = cid, reply = reply),
         )
-        scope.launch { doSend(chatId, cid, JSONObject().put("t", "text").put("text", t), "text") }
+        Sounds.sent()
+        scope.launch { doSend(chatId, cid, textBody(t, reply), "text") }
+    }
+
+    /** Kendi metin mesajını düzenle. */
+    fun editMessage(chatId: String, m: Msg, newText: String) {
+        val t = newText.trim()
+        val self = me ?: return
+        if (t.isEmpty() || m.id == 0 || m.senderId != self.id || m.file != null) return
+        if (t == m.text) return
+        val c = chatOf(chatId) ?: return
+        val key = chatKey(c) ?: return
+        scope.launch {
+            try {
+                val enc = withContext(Dispatchers.Default) { Crypto.encryptMessage(key, chatId, self.id, textBody(t, m.reply).toString()) }
+                val res = withContext(io) {
+                    Api.request("PUT", "/api/chats/$chatId/messages/${m.id}", JSONObject().put("iv", enc.iv).put("ct", enc.ct))
+                }
+                applyServerMessage(JSONObject(res.text).getJSONObject("message"))
+            } catch (e: Exception) { notice = errorText(e) }
+        }
+    }
+
+    /** Herkesten sil (yalnızca gönderen). */
+    fun deleteMessage(chatId: String, m: Msg) {
+        if (m.id == 0 || m.senderId != me?.id) return
+        scope.launch {
+            try {
+                val res = withContext(io) { Api.request("DELETE", "/api/chats/$chatId/messages/${m.id}") }
+                applyServerMessage(JSONObject(res.text).getJSONObject("message"))
+                updateChat(chatId) { if (it.pinnedMessageId == m.id) it.copy(pinnedMessageId = null) else it }
+            } catch (e: Exception) { notice = errorText(e) }
+        }
+    }
+
+    /** messageId = null ise sabitlemeyi kaldırır. */
+    fun pinMessage(chatId: String, messageId: Int?) {
+        scope.launch {
+            try {
+                val body = JSONObject().put("messageId", messageId ?: JSONObject.NULL)
+                withContext(io) { Api.request("PUT", "/api/chats/$chatId/pin", body) }
+                updateChat(chatId) { it.copy(pinnedMessageId = messageId) }
+            } catch (e: Exception) { notice = errorText(e) }
+        }
+    }
+
+    /** Düzenleme/silme sonrası sunucudan gelen mesajı yerine koyar. */
+    private fun applyServerMessage(j: JSONObject) {
+        val raw = parseRaw(j)
+        upsert(raw.chatId, toMsg(raw))
+        val last = chatOf(raw.chatId)?.lastMessage
+        if (last != null && last.id == raw.id) updateChat(raw.chatId) { it.copy(lastMessage = raw) }
     }
 
     fun retry(chatId: String, m: Msg) {
         val cid = m.clientId ?: return
         val t = m.text ?: return
         upsert(chatId, m.copy(status = 0))
-        scope.launch { doSend(chatId, cid, JSONObject().put("t", "text").put("text", t), "text") }
+        scope.launch { doSend(chatId, cid, textBody(t, m.reply), "text") }
     }
 
     private suspend fun doSend(chatId: String, cid: String, body: JSONObject, kind: String) {
@@ -470,7 +617,7 @@ object Repo {
         upsert(chatId, m.copy(status = 2))
     }
 
-    fun sendFile(chatId: String, uri: Uri) {
+    fun sendFile(chatId: String, uri: Uri, dur: Int = 0, nameOverride: String? = null, mimeOverride: String? = null) {
         val self = me ?: return
         scope.launch {
             val cr = app.contentResolver
@@ -487,16 +634,19 @@ object Repo {
                 }
             } catch (_: Exception) { }
             if (size > MAX_FILE_BYTES) { notice = "Dosya çok büyük (en fazla 25 MB)."; return@launch }
-            val mime = cr.getType(uri) ?: "application/octet-stream"
+            if (nameOverride != null) name = nameOverride
+            val mime = mimeOverride ?: cr.getType(uri) ?: "application/octet-stream"
             val c = chatOf(chatId)
             val key = if (c != null) chatKey(c) else null
             if (key == null) { notice = "Bu sohbetin anahtarı bulunamadı."; return@launch }
             val cid = UUID.randomUUID().toString()
             try {
                 val bytes = withContext(io) { cr.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0) }
+                if (uri.scheme == "file") uri.path?.let { File(it).delete() }
                 if (bytes.isEmpty()) { notice = "Dosya okunamadı."; return@launch }
                 if (bytes.size > MAX_FILE_BYTES) { notice = "Dosya çok büyük (en fazla 25 MB)."; return@launch }
-                val placeholder = FileInfo("", name, mime, bytes.size.toLong(), "")
+                val placeholder = FileInfo("", name, mime, bytes.size.toLong(), "", dur)
+                Sounds.sent()
                 upsert(chatId, Msg(cid, 0, chatId, self.id, System.currentTimeMillis(), null, placeholder, 0, clientId = cid))
                 val blob = withContext(Dispatchers.Default) { Crypto.encryptFile(key, chatId, bytes) }
                 val sha = Crypto.sha512Hex(blob)
@@ -506,6 +656,7 @@ object Repo {
                 val fileId = JSONObject(up.text).getString("fileId")
                 val meta = JSONObject().put("t", "file").put("id", fileId).put("name", name)
                     .put("mime", mime).put("size", bytes.size.toLong()).put("sha", sha)
+                if (dur > 0) meta.put("dur", dur)
                 doSend(chatId, cid, meta, "file")
             } catch (e: Exception) {
                 messages[chatId]?.find { it.clientId == cid }?.let { upsert(chatId, it.copy(status = 2)) }
@@ -728,6 +879,15 @@ object Repo {
             }
             "auth_error" -> logout("Oturum süresi doldu, tekrar giriş yap.")
             "message" -> onIncoming(parseRaw(j.getJSONObject("message")))
+            "message_edit", "message_delete" -> scope.launch {
+                val raw = parseRaw(j.getJSONObject("message"))
+                if (chatOf(raw.chatId) != null) applyServerMessage(j.getJSONObject("message"))
+            }
+            "pin" -> {
+                val cid = j.optString("chatId")
+                val mid = if (j.isNull("messageId")) null else j.optInt("messageId")
+                updateChat(cid) { it.copy(pinnedMessageId = mid) }
+            }
             "chat_updated", "profile_updated" -> scope.launch { refreshChats() }
             "chat_removed" -> dropChat(j.optString("chatId"))
             "read" -> {
@@ -756,11 +916,12 @@ object Repo {
             val open = openChatId == raw.chatId && appForeground
             updateChat(raw.chatId) { it.copy(lastMessage = raw, unread = if (mine || open) it.unread else it.unread + 1) }
             if (open) markReadIfNeeded(raw.chatId)
+            if (!mine && open) Sounds.received()
             if (!mine && !appForeground) {
                 val file = m.file
                 val body = when {
                     m.undecryptable -> "🔒 Yeni şifreli mesaj"
-                    file != null -> "📎 " + file.name
+                    file != null -> fileLabel(file)
                     else -> m.text ?: ""
                 }
                 val who = if (c.isGroup) senderName(c, raw.senderId) + ": " else ""
