@@ -5,6 +5,9 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: write   # sürüm (Release) yayınlamak için
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,6 +19,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # Runner'da Android SDK hazır gelir; yalnızca lisansları kabul et
       - name: Android lisansları
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
@@ -23,12 +27,16 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
+      # Sunucu adresi: GitHub > Settings > Secrets and variables > Actions > Variables > SERVER_URL
+      # İletişim e-postası (isteğe bağlı): aynı yerde CONTACT_EMAIL
       - name: APK derle
         working-directory: android
         run: |
           gradle assembleDebug --no-daemon --stacktrace \
             -PSERVER_URL="${{ vars.SERVER_URL }}" \
-            -PCONTACT_EMAIL="${{ vars.CONTACT_EMAIL }}"
+            -PCONTACT_EMAIL="${{ vars.CONTACT_EMAIL }}" \
+            -PBUILD_NUMBER="${{ github.run_number }}" \
+            -PGITHUB_REPO="${{ github.repository }}"
 
       - name: APK adını düzenle
         run: cp android/app/build/outputs/apk/debug/app-debug.apk Vatsabun.apk
@@ -37,3 +45,11 @@ jobs:
         with:
           name: Vatsabun-APK
           path: Vatsabun.apk
+
+      # Uygulamanın "yeni sürüm var" denetimi bu sürümü okur (depo herkese açık olmalı)
+      - name: Sürüm yayınla
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Vatsabun v${{ github.run_number }}
+          files: Vatsabun.apk

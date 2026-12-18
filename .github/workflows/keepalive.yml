@@ -1,0 +1,14 @@
+name: Vatsabun uyanık tut
+# Render ücretsiz servisi 15 dk trafiksiz kalınca uyur; bu iş 10 dk'da bir /healthz'a vurur.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping
+        run: |
+          [ -n "${{ vars.SERVER_URL }}" ] || { echo "SERVER_URL değişkeni yok"; exit 0; }
+          curl -fsS --max-time 90 --retry 2 "${{ vars.SERVER_URL }}/healthz" || true
