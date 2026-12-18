@@ -3,6 +3,7 @@ name: Vatsabun APK
 on:
   push:
     branches: [main, master]
+    paths-ignore: ["*.zip"]   # zip yüklemesinde ac.yml açıp derlemeyi kendisi başlatır
   workflow_dispatch:
 
 permissions:
@@ -51,5 +52,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
-          name: Vatsabun v${{ github.run_number }}
+          name: Vatsabun v1.1 (derleme ${{ github.run_number }})
           files: Vatsabun.apk

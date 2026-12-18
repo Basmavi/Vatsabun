@@ -1,20 +1,39 @@
-name: Zip ac
+name: Zip ac ve derle
+
+# Depoya Vatsabun-proje.zip yüklenince: zip'i açar, dosyaları işler, ardından APK derlemesini başlatır.
 on:
   push:
-    branches: [main]
+    branches: [main, master]
+    paths: ["*.zip"]
+  workflow_dispatch:
+
 permissions:
   contents: write
+  actions: write   # build.yml'yi tetiklemek için
+
 jobs:
-  ac:
+  unzip:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          [ -f Vatsabun-proje.zip ] || { echo "zip yok"; exit 0; }
-          unzip -o Vatsabun-proje.zip -x ".github/*" "*/node_modules/*"
-          rm -f Vatsabun-proje.zip vatsabun.zip
+
+      - name: Zip'i aç
+        run: |
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -eq 0 ]; then echo "zip yok"; exit 0; fi
+          unzip -oq "${zips[0]}" -x ".github/*" "*/node_modules/*" "*__pycache__*"
+          rm -f ./*.zip
+
+      - name: Değişiklikleri kaydet
+        run: |
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add -A
-          git commit -m "Zip acildi"
-          git push
+          if git diff --cached --quiet; then echo "değişiklik yok"; else git commit -m "Zip açıldı"; git push; fi
+
+      # GITHUB_TOKEN ile yapılan push başka iş akışını tetiklemez; derlemeyi elle başlatıyoruz
+      - name: APK derlemesini başlat
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run build.yml --ref "${{ github.ref_name }}"
