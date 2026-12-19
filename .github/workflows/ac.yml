@@ -7,6 +7,10 @@ on:
     paths: ["*.zip"]
   workflow_dispatch:
 
+concurrency:
+  group: ac-zip
+  cancel-in-progress: false
+
 permissions:
   contents: write
   actions: write   # build.yml'yi tetiklemek için
