@@ -1,10 +1,7 @@
-name: Zip ac ve derle
+name: Zip ac
 
-# Depoya Vatsabun-proje.zip yüklenince: zip'i açar, dosyaları işler, ardından APK derlemesini başlatır.
+# Yalnız elle başlatılır (Actions > Zip ac > Run workflow): zip'i açar ve dosyaları işler. Derlemeyi başlatmaz.
 on:
-  push:
-    branches: [main, master]
-    paths: ["*.zip"]
   workflow_dispatch:
 
 concurrency:
@@ -13,7 +10,6 @@ concurrency:
 
 permissions:
   contents: write
-  actions: write   # build.yml'yi tetiklemek için
 
 jobs:
   unzip:
@@ -43,8 +39,3 @@ jobs:
           done
           exit 1
 
-      # GITHUB_TOKEN ile yapılan push başka iş akışını tetiklemez; derlemeyi elle başlatıyoruz
-      - name: APK derlemesini başlat
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run build.yml --ref "${{ github.ref_name }}"
