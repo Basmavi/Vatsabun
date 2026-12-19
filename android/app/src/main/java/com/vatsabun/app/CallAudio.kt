@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 
 /** Arama sırasında ses çıkışı: hoparlör, ahize (kulaklık hoparlörü), Bluetooth, kablolu kulaklık. */
 object CallAudio {
@@ -40,7 +42,7 @@ object CallAudio {
         return out
     }
 
-    var current by androidx.compose.runtime.mutableIntStateOf(0)
+    var current by androidx.compose.runtime.mutableStateOf(0)
         private set
 
     /** Aramayı başlatırken: Bluetooth > kablolu > (görüntülüyse hoparlör, değilse ahize). */

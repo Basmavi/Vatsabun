@@ -120,7 +120,7 @@ private fun RoundBtn(ic: G, label: String, on: Boolean = false, bg: Color = Colo
     }
 }
 
-private fun fmtTime(ms: Long): String {
+private fun callTime(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
     return "%02d:%02d".format(s / 60, s % 60)
 }
@@ -167,7 +167,7 @@ fun CallOverlay() {
             }
             Text(CallManager.peerName, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             val line = when (phase) {
-                CallPhase.ACTIVE -> if (CallManager.status.isNotEmpty()) CallManager.status else fmtTime(now - CallManager.startedAt)
+                CallPhase.ACTIVE -> if (CallManager.status.isNotEmpty()) CallManager.status else callTime(now - CallManager.startedAt)
                 else -> CallManager.status
             }
             Text(line, color = Color(0xCCFFFFFF), fontSize = 15.sp)
