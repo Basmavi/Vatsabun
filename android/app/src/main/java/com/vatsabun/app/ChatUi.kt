@@ -197,7 +197,10 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                     Avatar(Repo.title(chat), 40.dp, group = chat.isGroup, photo = Extra.photoOf(chat))
                     Spacer(Modifier.width(10.dp))
                     Column {
-                        Text(Repo.title(chat), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(Repo.title(chat), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            if (isOfficialChat(chat)) { Spacer(Modifier.width(5.dp)); VerifiedBadge(16.dp) }
+                        }
                         if (subtitle.isNotEmpty()) {
                             Text(subtitle, color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }

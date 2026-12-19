@@ -137,6 +137,17 @@ fun Avatar(name: String, size: Dp = 48.dp, group: Boolean = false, photo: String
     }
 }
 
+/** Resmi hesap rozeti (yeşil daire içinde onay işareti). */
+@Composable
+fun VerifiedBadge(size: Dp = 16.dp) {
+    Box(Modifier.size(size).clip(CircleShape).background(BrandGreen), contentAlignment = Alignment.Center) {
+        Ic(G.CHECK, size * 0.7f, Color.White)
+    }
+}
+
+/** Sohbet için resmi hesap var mı (birebirde karşı taraf, grupta herhangi bir üye değil: yalnız birebir). */
+fun isOfficialChat(c: Chat): Boolean = !c.isGroup && (Repo.otherMember(c)?.official == true)
+
 @Composable
 fun BrandLogo(size: Dp) {
     Image(painter = painterResource(R.drawable.logo), contentDescription = "Vatsabun", modifier = Modifier.size(size))

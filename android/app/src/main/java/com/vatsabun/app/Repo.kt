@@ -262,7 +262,7 @@ object Repo {
         if (u.isNull("phone")) null else u.optString("phone", "").ifEmpty { null },
         u.optString("about", ""), u.getString("publicKey"),
         u.optDouble("avatarV", 0.0).toLong(), u.optBoolean("twoFactor", false), u.optString("visibility", "everyone"),
-        u.optBoolean("smsAvailable", false),
+        u.optBoolean("smsAvailable", false), u.optBoolean("official", false),
     )
 
     // ----- hesap kurtarma -----
@@ -383,6 +383,7 @@ object Repo {
                     m.getString("id"), m.optString("name", "?"), m.optString("about", ""),
                     m.getString("publicKey"), m.optString("role", "member"),
                     m.optInt("lastReadId", 0), m.optBoolean("online", false), m.optDouble("avatarV", 0.0).toLong(),
+                    m.optBoolean("official", false),
                 )
             )
         }

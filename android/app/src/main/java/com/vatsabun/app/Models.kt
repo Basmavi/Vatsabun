@@ -11,6 +11,7 @@ data class Me(
     val twoFactor: Boolean = false,
     val visibility: String = "everyone",
     val smsAvailable: Boolean = false,
+    val official: Boolean = false,
 )
 
 data class UserLite(val id: String, val name: String, val about: String, val publicKey: String, val avatarV: Long = 0)
@@ -24,6 +25,7 @@ data class Member(
     val lastReadId: Int,
     val online: Boolean,
     val avatarV: Long = 0,
+    val official: Boolean = false,
 )
 
 /** Sunucudan gelen şifreli mesaj. */

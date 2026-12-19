@@ -290,7 +290,10 @@ fun ChatDetailsScreen(chatId: String, onBack: () -> Unit, onLeft: () -> Unit) {
                         Avatar(m.name, 40.dp, photo = Extra.userPhoto(m.id, m.avatarV))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(if (m.id == me.id) "${m.name} (sen)" else m.name, fontWeight = FontWeight.SemiBold)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (m.id == me.id) "${m.name} (sen)" else m.name, fontWeight = FontWeight.SemiBold)
+                                if (m.official) { Spacer(Modifier.width(4.dp)); VerifiedBadge(14.dp) }
+                            }
                             Text(
                                 (if (m.role == "admin") "yönetici" else "") + (if (m.online) (if (m.role == "admin") " · çevrimiçi" else "çevrimiçi") else ""),
                                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,

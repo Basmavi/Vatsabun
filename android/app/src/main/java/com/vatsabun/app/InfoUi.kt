@@ -62,7 +62,10 @@ fun InfoTab() {
             Avatar(me.name, 64.dp, photo = Extra.userPhoto(me.id, me.avatarV))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(me.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(me.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    if (me.official) { Spacer(Modifier.width(6.dp)); VerifiedBadge(18.dp) }
+                }
                 Text(me.about.ifEmpty { "Müsait" }, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
                 Text("Düzenlemek için dokun", color = BrandOrange, fontSize = 12.sp)
             }

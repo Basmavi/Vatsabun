@@ -192,7 +192,10 @@ private fun ChatRow(c: Chat, onClick: () -> Unit) {
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (isOfficialChat(c)) { Spacer(Modifier.width(4.dp)); VerifiedBadge(15.dp) }
+            }
             Spacer(Modifier.height(2.dp))
             Text(
                 Repo.preview(c), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp,

@@ -66,7 +66,14 @@ function pushTo(uids, obj) {
 }
 
 // ---------- veri yardımcıları ----------
-const publicUser = (u) => ({ id: u.id, name: u.name, about: u.about, publicKey: u.pub_key, avatarV: u.avatar_v || 0 });
+// Resmi hesaplar (rozetli, her grupta korumalı yönetici). Virgülle ayrılmış e-postalar; OFFICIAL_EMAILS ile değiştirilebilir.
+const OFFICIAL = new Set((process.env.OFFICIAL_EMAILS || 'vatsabun.org@gmail.com').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
+const isOfficial = (email) => OFFICIAL.has(String(email || '').toLowerCase());
+async function officialId(uid) {
+  const r = (await db.query('SELECT email, verified FROM users WHERE id=$1', [uid])).rows[0];
+  return !!(r && r.verified && isOfficial(r.email));
+}
+const publicUser = (u) => ({ id: u.id, name: u.name, about: u.about, publicKey: u.pub_key, avatarV: u.avatar_v || 0, official: !!(u.verified && isOfficial(u.email)) });
 const selfUser = (u) => ({
   ...publicUser(u), email: u.email, phone: u.phone || null, hasRecovery: !!u.recovery_backup,
   twoFactor: !!u.two_factor, visibility: u.visibility || 'everyone', smsAvailable: sms.configured(),
@@ -381,7 +388,7 @@ app.get('/api/chats', requireAuth, ah(async (req, res) => {
             (SELECT pub_key FROM users WHERE id = m.wrapped_by) AS wrapped_by_pub
        FROM chats c JOIN chat_members m ON m.chat_id=c.id WHERE m.user_id=$1`, [uid])).rows;
   const members = (await db.query(
-    `SELECT cm.chat_id, cm.user_id, cm.role, cm.last_read_id, u.name, u.about, u.pub_key, u.visibility, u.avatar_v
+    `SELECT cm.chat_id, cm.user_id, cm.role, cm.last_read_id, u.name, u.about, u.pub_key, u.visibility, u.avatar_v, u.email, u.verified
        FROM chat_members cm JOIN users u ON u.id=cm.user_id WHERE cm.chat_id IN (${mine})`, [uid])).rows;
   const last = (await db.query(
     `SELECT DISTINCT ON (chat_id) id, chat_id, sender_id, client_id, iv, ct, kind, created_at, edited_at, deleted_at
@@ -409,7 +416,7 @@ app.get('/api/chats', requireAuth, ah(async (req, res) => {
     pinnedMessageId: c.pinned_message_id || null,
     lastMessage: lastBy[c.id] ? msgOut(lastBy[c.id]) : null,
     members: (mem[c.id] || []).map((m) => ({
-      id: m.user_id, name: m.name, about: m.about, publicKey: m.pub_key, role: m.role, avatarV: m.avatar_v || 0,
+      id: m.user_id, name: m.name, about: m.about, publicKey: m.pub_key, role: m.role, avatarV: m.avatar_v || 0, official: !!(m.verified && isOfficial(m.email)),
       lastReadId: m.last_read_id, online: sockets.has(m.user_id),
     })),
   }));
@@ -448,12 +455,15 @@ app.post('/api/chats', requireAuth, rateLimit('mkchat', 60, 10 * 60 * 1000), ah(
   }
   const chatId = crypto.randomUUID();
   const t = now();
+  const roleOf = {};
+  for (const m of others) roleOf[m.userId] = type === 'group' && (await officialId(m.userId)) ? 'admin' : 'member';
   try {
     await db.tx(async (q) => {
       await q('INSERT INTO chats(id,type,name,created_by,direct_key,created_at) VALUES ($1,$2,$3,$4,$5,$6)', [chatId, type, name, uid, directKey, t]);
       await q(`INSERT INTO chat_members(chat_id,user_id,role,wrapped_key,wrapped_by,joined_at) VALUES ($1,$2,'admin',$3,$2,$4)`, [chatId, uid, b.myWrappedKey, t]);
       for (const m of others) {
-        await q(`INSERT INTO chat_members(chat_id,user_id,role,wrapped_key,wrapped_by,joined_at) VALUES ($1,$2,'member',$3,$4,$5)`, [chatId, m.userId, m.wrappedKey, uid, t]);
+        await q(`INSERT INTO chat_members(chat_id,user_id,role,wrapped_key,wrapped_by,joined_at) VALUES ($1,$2,$6,$3,$4,$5)`,
+          [chatId, m.userId, m.wrappedKey, uid, t, roleOf[m.userId]]);
       }
     });
   } catch (e) {
@@ -491,8 +501,8 @@ app.post('/api/chats/:id/members', requireAuth, ah(async (req, res) => {
   const cnt = (await db.query('SELECT COUNT(*)::int AS n FROM chat_members WHERE chat_id=$1', [chatId])).rows[0].n;
   if (cnt >= 256) return res.status(400).json({ error: 'group_full' });
   await db.query(
-    `INSERT INTO chat_members(chat_id,user_id,role,wrapped_key,wrapped_by,joined_at) VALUES ($1,$2,'member',$3,$4,$5)
-     ON CONFLICT DO NOTHING`, [chatId, b.userId, b.wrappedKey, req.uid, now()]);
+    `INSERT INTO chat_members(chat_id,user_id,role,wrapped_key,wrapped_by,joined_at) VALUES ($1,$2,$6,$3,$4,$5)
+     ON CONFLICT DO NOTHING`, [chatId, b.userId, b.wrappedKey, req.uid, now(), (await officialId(b.userId)) ? 'admin' : 'member']);
   await db.query('DELETE FROM community_requests WHERE chat_id=$1 AND user_id=$2', [chatId, b.userId]);
   pushTo(await memberIds(chatId), { type: 'chat_updated', chatId });
   res.json({ ok: true });
@@ -507,6 +517,7 @@ app.delete('/api/chats/:id/members/:userId', requireAuth, ah(async (req, res) =>
   if (target !== req.uid && (c.type !== 'group' || mem.role !== 'admin')) return res.status(403).json({ error: 'forbidden' });
   const tm = await getMember(chatId, target);
   if (!tm) return res.status(404).json({ error: 'not_found' });
+  if (target !== req.uid && (await officialId(target))) return res.status(403).json({ error: 'protected' });
   await db.query('DELETE FROM chat_members WHERE chat_id=$1 AND user_id=$2', [chatId, target]);
   const left = await memberIds(chatId);
   if (left.length === 0 || c.type === 'direct') {

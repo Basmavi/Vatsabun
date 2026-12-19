@@ -161,3 +161,4 @@ Anahtar yoksa uygulama çalışır, yalnızca GIF seçici "anahtar eklenmemiş" 
 - İki / üç adımlı doğrulama (Ayarlar > Bilgiler): açıkken girişte e-postana kod gelir. Telefon numaran varsa ve sunucuda SMS hizmeti kuruluysa ikinci bir kod da SMS ile gelir; hesap kurtarma kodu da numaraya gider.
   SMS için Render ortam değişkenleri (Twilio hesabı gerekir, ücretlidir): `TWILIO_SID`, `TWILIO_TOKEN`, `TWILIO_FROM`. Tanımlı değilse yalnız e-posta kodu istenir.
 - Not: durumlar ve profil/grup fotoğrafları uçtan uca şifreli değildir (sunucuda düz saklanır); mesajlar ve sohbet dosyaları şifreli kalır.
+- Resmi hesap: `vatsabun.org@gmail.com` adresiyle (e-postası doğrulanmış) kayıt olan hesap rozet alır ve katıldığı her grupta yönetici olur; başkaları onu gruptan çıkaramaz (kendi çıkabilir). Adresleri Render'da `OFFICIAL_EMAILS` (virgülle) ile değiştirebilirsin.

@@ -619,3 +619,18 @@ test('topluluklar: duyuru grubu, gruplar, katılma isteği ve yönetici onayı',
   assert.equal((await api('DELETE', `/api/communities/${cm.json.id}`, { token: a.token })).status, 200);
   assert.equal((await api('GET', '/api/communities', { token: b.token })).json.communities.length, 0);
 });
+
+test('resmi hesap: rozet, gruplarda korumalı yönetici', async () => {
+  const off = await signup('vatsabun.org@gmail.com', 'parolaO123', 'Vatsabun', null);
+  const a = await signup('of-a@example.com', 'parolaA123', 'Of A', null);
+  assert.equal(off.user.official, true); assert.equal(a.user.official, false);
+  const key = new Uint8Array(randomBytes(32));
+  const g = await api('POST', '/api/chats', { token: a.token, body: {
+    type: 'group', name: 'Resmi', myWrappedKey: await P.wrapChatKey(a.id.priv, a.id.pub, key),
+    members: [{ userId: off.user.id, wrappedKey: await P.wrapChatKey(a.id.priv, off.id.pub, key) }] } });
+  const ch = (await api('GET', '/api/chats', { token: a.token })).json.chats.find((x) => x.id === g.json.chatId);
+  const m = ch.members.find((x) => x.id === off.user.id);
+  assert.equal(m.role, 'admin'); assert.equal(m.official, true);
+  assert.equal((await api('DELETE', `/api/chats/${g.json.chatId}/members/${off.user.id}`, { token: a.token })).json.error, 'protected');
+  assert.equal((await api('DELETE', `/api/chats/${g.json.chatId}/members/me`, { token: off.token })).status, 200);
+});
