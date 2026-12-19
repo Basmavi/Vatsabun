@@ -37,7 +37,8 @@ jobs:
             -PSERVER_URL="${{ vars.SERVER_URL }}" \
             -PCONTACT_EMAIL="${{ vars.CONTACT_EMAIL }}" \
             -PBUILD_NUMBER="${{ github.run_number }}" \
-            -PGITHUB_REPO="${{ github.repository }}"
+            -PGITHUB_REPO="${{ github.repository }}" \
+            -PKLIPY_KEY="${{ secrets.KLIPY_KEY }}"
 
       - name: APK adını düzenle
         run: cp android/app/build/outputs/apk/debug/app-debug.apk Vatsabun.apk
@@ -52,5 +53,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
-          name: Vatsabun v1.1 (derleme ${{ github.run_number }})
+          name: Vatsabun v1.2 (derleme ${{ github.run_number }})
           files: Vatsabun.apk
