@@ -292,6 +292,7 @@ object Repo {
     }
 
     fun logout(message: String? = null) {
+        scope.launch { CallManager.shutdown() }
         wsWanted = false
         disconnectWs()
         ConnectionService.stop(app)
@@ -716,6 +717,14 @@ object Repo {
         }
     }
 
+    /** Arama sinyali (WebRTC sinyalleşmesi). */
+    fun sendCall(chatId: String, callId: String, kind: String, video: Boolean, data: String?) {
+        val o = JSONObject().put("type", "call").put("chatId", chatId).put("callId", callId)
+            .put("kind", kind).put("video", video)
+        if (data != null) o.put("data", data)
+        socket?.send(o.toString())
+    }
+
     fun sendTyping(chatId: String) {
         val t = System.currentTimeMillis()
         if (t - lastTypingSent < 3000) return
@@ -909,6 +918,7 @@ object Repo {
                 val upTo = j.optInt("upTo")
                 updateChat(cid) { ch -> ch.copy(members = ch.members.map { if (it.id == uid) it.copy(lastReadId = maxOf(it.lastReadId, upTo)) else it }) }
             }
+            "call" -> scope.launch { CallManager.onSignal(j) }
             "typing" -> typing[j.optString("chatId") + "|" + j.optString("userId")] = System.currentTimeMillis()
             "presence" -> {
                 val uid = j.optString("userId")

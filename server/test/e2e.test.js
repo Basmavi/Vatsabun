@@ -406,3 +406,40 @@ test('telefonla giriş araması ve hesap kurtarma (kurtarma anahtarıyla / kimli
   assert.equal(f2.json.user.publicKey, P.b64(nid.pub));
   assert.equal((await api('GET', '/api/chats', { token: f2.json.token })).json.chats.length, 0);
 });
+
+test('arama sinyalleşmesi: yalnız birebir sohbet üyeleri, çevrimdışına ulaşılamadı, ICE listesi', async () => {
+  const a = await signup('call-a@example.com', 'parolaA123', 'Çağrı A', null);
+  const b = await signup('call-b@example.com', 'parolaB123', 'Çağrı B', null);
+  const c = await signup('call-c@example.com', 'parolaC123', 'Çağrı C', null);
+  const { r } = await openDirect(a, b);
+  const chatId = r.json.chatId;
+
+  const ice = await api('GET', '/api/calls/ice', { token: a.token });
+  assert.equal(ice.status, 200); assert.ok(ice.json.iceServers[0].urls.length >= 1);
+  assert.equal((await api('GET', '/api/calls/ice')).status, 401);
+
+  // B çevrimdışı: davet ulaşılamadı döner
+  const wa = await wsConnect(a.token);
+  wa.send(JSON.stringify({ type: 'call', chatId, callId: 'c1', kind: 'invite', video: true }));
+  assert.equal((await waitFor(wa, (e) => e.type === 'call' && e.kind === 'unreachable')).callId, 'c1');
+
+  // B çevrimiçi: davet, teklif, cevap, ice, bitir röle edilir
+  const wb = await wsConnect(b.token);
+  wa.send(JSON.stringify({ type: 'call', chatId, callId: 'c2', kind: 'invite', video: true }));
+  const inv = await waitFor(wb, (e) => e.type === 'call' && e.kind === 'invite');
+  assert.equal(inv.from, a.user.id); assert.equal(inv.video, true); assert.equal(inv.callId, 'c2');
+  wb.send(JSON.stringify({ type: 'call', chatId, callId: 'c2', kind: 'accept' }));
+  await waitFor(wa, (e) => e.type === 'call' && e.kind === 'accept');
+  wa.send(JSON.stringify({ type: 'call', chatId, callId: 'c2', kind: 'offer', data: 'v=0 sdp' }));
+  assert.equal((await waitFor(wb, (e) => e.type === 'call' && e.kind === 'offer')).data, 'v=0 sdp');
+  wb.send(JSON.stringify({ type: 'call', chatId, callId: 'c2', kind: 'end' }));
+  await waitFor(wa, (e) => e.type === 'call' && e.kind === 'end');
+
+  // üye olmayan araya giremez; geçersiz tür yok sayılır
+  const wc = await wsConnect(c.token);
+  wc.send(JSON.stringify({ type: 'call', chatId, callId: 'c3', kind: 'invite' }));
+  wa.send(JSON.stringify({ type: 'call', chatId, callId: 'c4', kind: 'hack' }));
+  await new Promise((r2) => setTimeout(r2, 250));
+  assert.equal(wa.events.some((e) => e.callId === 'c3') || wb.events.some((e) => e.callId === 'c3' || e.callId === 'c4'), false);
+  wa.close(); wb.close(); wc.close();
+});

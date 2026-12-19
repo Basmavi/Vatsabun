@@ -180,6 +180,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
         else -> ""
     }
 
+    val startCall = rememberCallStarter()
     Column(
         Modifier
             .fillMaxSize()
@@ -201,6 +202,10 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                             Text(subtitle, color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                }
+                if (!chat.isGroup) {
+                    IconButton(onClick = { startCall(chat, false) }) { Ic(G.PHONE, 24.dp, Color.White) }
+                    IconButton(onClick = { startCall(chat, true) }) { Ic(G.VIDEO, 24.dp, Color.White) }
                 }
             }
         }

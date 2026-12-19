@@ -38,3 +38,7 @@ birbirlerinin çıktısını çözerek test edilmiştir.
 - `POST /api/auth/recover/check {email,code}` → 15 dk'lık tek kullanımlık jeton + `recoveryBackup`.
 - `POST /api/auth/recover/finish {token,password,encPrivateKey[,publicKey]}`: `publicKey` yoksa kimlik korunur, varsa sıfırlanır.
 - `PUT /api/me/recovery {recoveryBackup}`: kurtarma anahtarıyla şifreli özel anahtar (`v2.…` biçimi).
+
+## Arama sinyalleşmesi (v2.0)
+
+WebSocket: `{type:'call', chatId, callId, kind, video, data}`; `kind`: invite, accept, reject, end, busy, offer, answer, ice, video. Yalnız `direct` sohbette, iki üye arasında iletilir. Karşı taraf çevrimdışıysa `invite` için gönderene `unreachable` döner. `GET /api/calls/ice` STUN/TURN listesini verir. Medya sunucudan geçmez.

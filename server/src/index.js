@@ -112,6 +112,16 @@ app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff')
 app.use(express.json({ limit: '256kb' }));
 
 app.get('/', (req, res) => res.json({ app: 'Vatsabun', status: 'ok' }));
+// Arama için ICE sunucuları. Ücretsiz STUN varsayılır; operatör ağlarında bağlanmak için TURN (TURN_URLS, TURN_USER, TURN_PASS) önerilir.
+app.get('/api/calls/ice', requireAuth, (req, res) => {
+  const servers = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+  const turn = (process.env.TURN_URLS || '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (turn.length && process.env.TURN_USER && process.env.TURN_PASS) {
+    servers.push({ urls: turn, username: process.env.TURN_USER, credential: process.env.TURN_PASS });
+  }
+  res.json({ iceServers: servers, turn: turn.length > 0 });
+});
+
 app.get('/healthz', (req, res) => res.json({ ok: true }));
 
 // ----- kimlik doğrulama -----
@@ -631,8 +641,29 @@ async function announcePresence(uid, online) {
   } catch (_) { /* yoksay */ }
 }
 
+// Arama sinyalleşmesi: yalnızca birebir sohbetin iki üyesi arasında röle. Medya sunucudan geçmez (WebRTC, uçtan uca DTLS-SRTP).
+const CALL_KINDS = new Set(['invite', 'accept', 'reject', 'end', 'busy', 'offer', 'answer', 'ice', 'video']);
+async function relayCall(ws, m) {
+  if (!CALL_KINDS.has(m.kind) || typeof m.callId !== 'string' || m.callId.length > 64) return;
+  if (m.data !== undefined && (typeof m.data !== 'string' || m.data.length > 40000)) return;
+  const t = now();
+  if (!ws.callWin || t - ws.callWin > 10000) { ws.callWin = t; ws.callCount = 0; }
+  if (++ws.callCount > 200) return; // taşkınlık koruması
+  const chat = (await db.query('SELECT type FROM chats WHERE id=$1', [m.chatId])).rows[0];
+  if (!chat || chat.type !== 'direct' || !(await getMember(m.chatId, ws.uid))) return;
+  const peers = (await memberIds(m.chatId)).filter((x) => x !== ws.uid);
+  if (peers.length !== 1) return;
+  const msg = { type: 'call', chatId: m.chatId, from: ws.uid, callId: m.callId, kind: m.kind, video: !!m.video, data: m.data || '' };
+  const online = sockets.get(peers[0]);
+  if (!online || online.size === 0) {
+    if (m.kind === 'invite') ws.send(JSON.stringify({ type: 'call', chatId: m.chatId, from: peers[0], callId: m.callId, kind: 'unreachable', video: false, data: '' }));
+    return;
+  }
+  pushTo(peers, msg);
+}
+
 function attachWs(server) {
-  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
+  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
   wss.on('connection', (ws) => {
     ws.isAlive = true;
     ws.uid = null;
@@ -662,6 +693,8 @@ function attachWs(server) {
           if (await getMember(m.chatId, ws.uid)) {
             pushTo((await memberIds(m.chatId)).filter((x) => x !== ws.uid), { type: 'typing', chatId: m.chatId, userId: ws.uid });
           }
+        } else if (m.type === 'call' && typeof m.chatId === 'string') {
+          await relayCall(ws, m);
         } else if (m.type === 'ping') {
           ws.send('{"type":"pong"}');
         }

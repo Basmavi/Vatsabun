@@ -78,7 +78,7 @@ fun App() {
             }
         }
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            if (Repo.me == null) AuthScreen() else SignedInRoot()
+            if (Repo.me == null) AuthScreen() else { SignedInRoot(); CallOverlay() }
             SnackbarHost(
                 snack,
                 Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 76.dp),

@@ -144,3 +144,10 @@ docker compose exec -T db pg_dump -U vatsabun vatsabun > yedek-$(date +%F).sql #
 GIF araması KLIPY servisini kullanır (Tenor'un API'si Haziran 2026'da kapandı). Anahtar almak için klipy.com adresinde ücretsiz hesap açıp API anahtarı üret.
 GitHub depo > Settings > Secrets and variables > Actions > **Secrets** > New repository secret: adı `KLIPY_KEY`, değeri anahtarın.
 Anahtar yoksa uygulama çalışır, yalnızca GIF seçici "anahtar eklenmemiş" der. Anahtarı sohbete yazma.
+
+## v2.0: Sesli / görüntülü arama
+
+- Sohbet başlığındaki telefon ve kamera düğmeleri (yalnız birebir sohbetlerde). Görüntülü aramada kamera, ekran paylaşımı ve ses çıkışı seçimi (hoparlör, ahize, Bluetooth, kulaklık) vardır.
+- Medya cihazlar arasında doğrudan (WebRTC, DTLS-SRTP) akar; sunucu yalnız sinyalleşmeyi iletir.
+- Aynı Wi-Fi/iyi ağlarda ek ayar gerekmez (Google STUN). Mobil veri / katı NAT'ta bağlanmak için TURN gerekir: ücretsiz bir TURN hesabı (ör. Metered) açıp Render'da şu ortam değişkenlerini ekle:
+  `TURN_URLS` (virgülle ayrılmış, ör. `turn:...:80,turns:...:443`), `TURN_USER`, `TURN_PASS`.

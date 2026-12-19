@@ -15,6 +15,8 @@ import androidx.core.app.NotificationManagerCompat
 object Notifier {
     const val CH_MSG = "messages_v2"
     const val CH_SVC = "service"
+    const val CH_CALL = "calls_v1"
+    private const val CALL_ID = 7777
 
     fun createChannels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -30,6 +32,12 @@ object Notifier {
             vibrationPattern = longArrayOf(0, 250, 150, 250)
         }
         val svc = NotificationChannel(CH_SVC, "Arka plan bağlantısı", NotificationManager.IMPORTANCE_MIN)
+        val call = NotificationChannel(CH_CALL, "Gelen aramalar", NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(null, null)  // zil sesini uygulama kendisi çalar
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0, 600, 400, 600)
+        }
+        nm.createNotificationChannel(call)
         nm.createNotificationChannel(msg)
         nm.createNotificationChannel(svc)
     }
@@ -62,5 +70,33 @@ object Notifier {
 
     fun cancel(ctx: Context, chatId: String) {
         NotificationManagerCompat.from(ctx).cancel(chatId.hashCode())
+    }
+
+    @SuppressLint("MissingPermission")
+    fun incomingCall(ctx: Context, chatId: String, who: String, video: Boolean) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val intent = Intent(ctx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("chatId", chatId)
+        }
+        val pi = PendingIntent.getActivity(ctx, 7777, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val n = NotificationCompat.Builder(ctx, CH_CALL)
+            .setSmallIcon(R.drawable.ic_stat_vatsabun)
+            .setContentTitle(who)
+            .setContentText(if (video) "Görüntülü arama" else "Sesli arama")
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setContentIntent(pi)
+            .setFullScreenIntent(pi, true)
+            .setOngoing(true)
+            .setTimeoutAfter(45000)
+            .build()
+        NotificationManagerCompat.from(ctx).notify(CALL_ID, n)
+    }
+
+    fun cancelCall(ctx: Context) {
+        NotificationManagerCompat.from(ctx).cancel(CALL_ID)
     }
 }
