@@ -54,6 +54,7 @@ object Repo {
     var themeMode by mutableIntStateOf(0)
         private set
     var backgroundOn by mutableStateOf(true)
+        private set
 
     // Özel renkler (0 = varsayılan)
     var accentColor by mutableIntStateOf(0)
@@ -66,7 +67,6 @@ object Repo {
         when (slot) { "accent" -> accentColor = argb; "out" -> outColor = argb; "in" -> inColor = argb; "bg" -> bgColor = argb }
     }
     fun resetColors() { for (k in listOf("accent", "out", "in", "bg")) setColor(k, 0) }
-        private set
 
     var appForeground = false
         private set
