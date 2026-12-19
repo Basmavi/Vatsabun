@@ -30,7 +30,14 @@ jobs:
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add -A
-          if git diff --cached --quiet; then echo "değişiklik yok"; else git commit -m "Zip açıldı"; git push; fi
+          if git diff --cached --quiet; then echo "değişiklik yok"; exit 0; fi
+          git commit -m "Zip açıldı"
+          # sen o sırada başka dosya yüklediysen (ör. build.yml) push reddedilebilir; güncelleyip yeniden dene
+          for i in 1 2 3 4; do
+            git pull --rebase origin "${{ github.ref_name }}" && git push && exit 0
+            sleep 3
+          done
+          exit 1
 
       # GITHUB_TOKEN ile yapılan push başka iş akışını tetiklemez; derlemeyi elle başlatıyoruz
       - name: APK derlemesini başlat
