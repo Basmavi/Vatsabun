@@ -35,6 +35,16 @@ object Store {
     fun color(name: String): Int = prefs.getInt("c_$name", 0)
     fun setColor(name: String, v: Int) { prefs.edit().putInt("c_$name", v).apply() }
 
+    /** Arama / ekran paylaşımı çözünürlüğü: 100, 75 ya da 50 (yüzde). */
+    var callQuality: Int
+        get() = prefs.getInt("call_quality", 75).let { if (it == 100 || it == 50) it else 75 }
+        set(v) { prefs.edit().putInt("call_quality", v).apply() }
+
+    /** Veri tasarrufu: aramada en düşük kalite, GIF'lerde küçük boy, resimler dokununca yüklenir. */
+    var dataSaver: Boolean
+        get() = prefs.getBoolean("data_saver", false)
+        set(v) { prefs.edit().putBoolean("data_saver", v).apply() }
+
     var background: Boolean
         get() = prefs.getBoolean("background", true)
         set(v) { prefs.edit().putBoolean("background", v).apply() }

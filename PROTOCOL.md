@@ -42,3 +42,10 @@ birbirlerinin çıktısını çözerek test edilmiştir.
 ## Arama sinyalleşmesi (v2.0)
 
 WebSocket: `{type:'call', chatId, callId, kind, video, data}`; `kind`: invite, accept, reject, end, busy, offer, answer, ice, video. Yalnız `direct` sohbette, iki üye arasında iletilir. Karşı taraf çevrimdışıysa `invite` için gönderene `unreachable` döner. `GET /api/calls/ice` STUN/TURN listesini verir. Medya sunucudan geçmez.
+
+## v2.1 uçları
+`PUT/DELETE /api/me/avatar`, `GET /api/avatars/user/:id`, `PUT/DELETE /api/chats/:id/avatar`, `GET /api/avatars/chat/:id`;
+`GET/PUT /api/me/privacy` (visibility: everyone|contacts|selected + allow listesi); `PUT /api/me/security` (twoFactor);
+giriş 2FA: `POST /api/auth/login` -> 202 `{challengeId, needsPhone, phoneSkipped}`, sonra `POST /api/auth/login/2fa`;
+durumlar: `POST /api/statuses`, `POST /api/statuses/photo`, `GET /api/statuses`, `GET /api/statuses/:id/media`, `POST /api/statuses/:id/view`, `GET /api/statuses/:id/views`, `DELETE /api/statuses/:id`;
+topluluklar: `/api/communities` (+ `/groups`, `/groups/:chatId/request`, `/requests`).

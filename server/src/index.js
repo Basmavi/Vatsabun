@@ -10,6 +10,8 @@ const { WebSocketServer } = require('ws');
 const db = require('./db');
 const { sign, verify, hashPassword, checkPassword } = require('./auth');
 const { sendCode } = require('./mail');
+const sms = require('./sms');
+const extras = {}; // extras.mount() ile doldurulur
 
 const MAX_FILE = (parseInt(process.env.MAX_FILE_MB, 10) || 25) * 1024 * 1024;
 const CODE_TTL_MS = 10 * 60 * 1000;
@@ -64,8 +66,13 @@ function pushTo(uids, obj) {
 }
 
 // ---------- veri yardımcıları ----------
-const publicUser = (u) => ({ id: u.id, name: u.name, about: u.about, publicKey: u.pub_key });
-const selfUser = (u) => ({ ...publicUser(u), email: u.email, phone: u.phone || null, hasRecovery: !!u.recovery_backup });
+const publicUser = (u) => ({ id: u.id, name: u.name, about: u.about, publicKey: u.pub_key, avatarV: u.avatar_v || 0 });
+const selfUser = (u) => ({
+  ...publicUser(u), email: u.email, phone: u.phone || null, hasRecovery: !!u.recovery_backup,
+  twoFactor: !!u.two_factor, visibility: u.visibility || 'everyone', smsAvailable: sms.configured(),
+});
+// Başkasının profilini (hakkında + fotoğraf) görünürlük ayarına göre süzer.
+const hidden = (u) => ({ ...u, about: '', avatar_v: 0 });
 const msgOut = (m) => ({
   id: m.id, chatId: m.chat_id, senderId: m.sender_id, clientId: m.client_id,
   iv: m.iv, ct: m.ct, kind: m.kind, createdAt: m.created_at,
@@ -83,7 +90,7 @@ async function memberIds(chatId) {
 async function session(u) {
   return { token: sign({ uid: u.id, typ: 'access' }), user: selfUser(u), encPrivateKey: u.enc_priv };
 }
-async function issueCode(email) {
+async function issueCode(email, phone) {
   const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
   const t = now();
   await db.query(
@@ -92,6 +99,9 @@ async function issueCode(email) {
     [email, sha512hex(`${email}|${code}`), t + CODE_TTL_MS, t],
   );
   await sendCode(email, code);
+  if (phone && sms.configured()) {
+    try { await sms.sendSms(phone, `Vatsabun dogrulama kodun: ${code}`); } catch (e) { console.error('[sms]', e.message); }
+  }
 }
 
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -209,6 +219,12 @@ app.post('/api/auth/login', rateLimit('login', 40, 15 * 60 * 1000), ah(async (re
     }
     return res.status(403).json({ error: 'not_verified' });
   }
+  if (u.two_factor) {
+    try { return res.status(202).json(await extras.startChallenge(u)); } catch (e) {
+      console.error('[mail]', e.message);
+      return res.status(502).json({ error: 'mail_failed' });
+    }
+  }
   res.json(await session(u));
 }));
 
@@ -225,11 +241,11 @@ app.post('/api/auth/lookup', rateLimit('lookup', 10, 15 * 60 * 1000), ah(async (
 // ----- hesap kurtarma -----
 app.post('/api/auth/recover/request', rateLimit('recreq', 10, 15 * 60 * 1000), ah(async (req, res) => {
   const email = normEmail((req.body || {}).email);
-  const u = (await db.query('SELECT verified FROM users WHERE email=$1', [email])).rows[0];
+  const u = (await db.query('SELECT verified, phone FROM users WHERE email=$1', [email])).rows[0];
   if (u && u.verified) {
     const c = (await db.query('SELECT sent_at FROM email_codes WHERE email=$1', [email])).rows[0];
     if (c && now() - c.sent_at < CODE_COOLDOWN_MS) return res.status(429).json({ error: 'too_soon' });
-    try { await issueCode(email); } catch (e) { console.error('[mail]', e.message); return res.status(502).json({ error: 'mail_failed' }); }
+    try { await issueCode(email, u.phone); } catch (e) { console.error('[mail]', e.message); return res.status(502).json({ error: 'mail_failed' }); }
   }
   res.json({ ok: true }); // hesap var mı yok mu belli etme
 }));
@@ -351,7 +367,9 @@ app.get('/api/users/search', requireAuth, rateLimit('search', 60, 10 * 60 * 1000
     const p = normPhone(q);
     if (p) rows = (await db.query('SELECT * FROM users WHERE phone=$1 AND verified AND id<>$2', [p, req.uid])).rows;
   }
-  res.json({ users: rows.map(publicUser) });
+  const peers = await extras.peerIds(req.uid);
+  const allow = await extras.allowedBy(req.uid);
+  res.json({ users: rows.map((u) => publicUser(extras.canView(req.uid, { id: u.id, visibility: u.visibility }, peers.has(u.id), allow) ? u : hidden(u))) });
 }));
 
 // ----- sohbetler -----
@@ -359,11 +377,11 @@ app.get('/api/chats', requireAuth, ah(async (req, res) => {
   const uid = req.uid;
   const mine = `SELECT chat_id FROM chat_members WHERE user_id=$1`;
   const chats = (await db.query(
-    `SELECT c.id, c.type, c.name, c.created_by, c.created_at, c.pinned_message_id, m.wrapped_key, m.wrapped_by, m.last_read_id,
+    `SELECT c.id, c.type, c.name, c.avatar_v, c.created_by, c.created_at, c.pinned_message_id, m.wrapped_key, m.wrapped_by, m.last_read_id,
             (SELECT pub_key FROM users WHERE id = m.wrapped_by) AS wrapped_by_pub
        FROM chats c JOIN chat_members m ON m.chat_id=c.id WHERE m.user_id=$1`, [uid])).rows;
   const members = (await db.query(
-    `SELECT cm.chat_id, cm.user_id, cm.role, cm.last_read_id, u.name, u.about, u.pub_key
+    `SELECT cm.chat_id, cm.user_id, cm.role, cm.last_read_id, u.name, u.about, u.pub_key, u.visibility, u.avatar_v
        FROM chat_members cm JOIN users u ON u.id=cm.user_id WHERE cm.chat_id IN (${mine})`, [uid])).rows;
   const last = (await db.query(
     `SELECT DISTINCT ON (chat_id) id, chat_id, sender_id, client_id, iv, ct, kind, created_at, edited_at, deleted_at
@@ -373,19 +391,25 @@ app.get('/api/chats', requireAuth, ah(async (req, res) => {
        JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=$1
       WHERE m.id > cm.last_read_id AND m.sender_id <> $1 GROUP BY m.chat_id`, [uid])).rows;
 
+  const allow = await extras.allowedBy(uid);
+  for (let i = 0; i < members.length; i++) {
+    const m = members[i];
+    // sohbet listesindekilerle zaten ortak sohbet var ("kayıtlı kişiler" = ortak sohbeti olanlar)
+    if (!extras.canView(uid, { id: m.user_id, visibility: m.visibility }, true, allow)) members[i] = hidden(m);
+  }
   const byChat = (rows) => { const o = {}; for (const r of rows) (o[r.chat_id] = o[r.chat_id] || []).push(r); return o; };
   const mem = byChat(members);
   const lastBy = {}; for (const l of last) lastBy[l.chat_id] = l;
   const unrBy = {}; for (const u of unread) unrBy[u.chat_id] = u.n;
 
   const out = chats.map((c) => ({
-    id: c.id, type: c.type, name: c.name, createdBy: c.created_by, createdAt: c.created_at,
+    id: c.id, type: c.type, name: c.name, avatarV: c.avatar_v || 0, createdBy: c.created_by, createdAt: c.created_at,
     wrappedKey: c.wrapped_key, wrappedBy: c.wrapped_by, wrappedByPublicKey: c.wrapped_by_pub || null, lastReadId: c.last_read_id,
     unread: unrBy[c.id] || 0,
     pinnedMessageId: c.pinned_message_id || null,
     lastMessage: lastBy[c.id] ? msgOut(lastBy[c.id]) : null,
     members: (mem[c.id] || []).map((m) => ({
-      id: m.user_id, name: m.name, about: m.about, publicKey: m.pub_key, role: m.role,
+      id: m.user_id, name: m.name, about: m.about, publicKey: m.pub_key, role: m.role, avatarV: m.avatar_v || 0,
       lastReadId: m.last_read_id, online: sockets.has(m.user_id),
     })),
   }));
@@ -469,6 +493,7 @@ app.post('/api/chats/:id/members', requireAuth, ah(async (req, res) => {
   await db.query(
     `INSERT INTO chat_members(chat_id,user_id,role,wrapped_key,wrapped_by,joined_at) VALUES ($1,$2,'member',$3,$4,$5)
      ON CONFLICT DO NOTHING`, [chatId, b.userId, b.wrappedKey, req.uid, now()]);
+  await db.query('DELETE FROM community_requests WHERE chat_id=$1 AND user_id=$2', [chatId, b.userId]);
   pushTo(await memberIds(chatId), { type: 'chat_updated', chatId });
   res.json({ ok: true });
 }));
@@ -620,6 +645,11 @@ app.get('/api/files/:id', requireAuth, ah(async (req, res) => {
   res.setHeader('Content-Type', 'application/octet-stream');
   res.setHeader('X-Sha512', f.sha512);
   res.send(Buffer.from(f.data));
+}));
+
+// ----- v2.1 eklentileri -----
+Object.assign(extras, require('./extras').mount({
+  app, requireAuth, ah, rateLimit, cleanText, pushTo, getMember, memberIds, now, isHex128, checkPassword, session, sockets,
 }));
 
 // ----- hata yönetimi -----

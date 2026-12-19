@@ -59,7 +59,7 @@ fun InfoTab() {
             Modifier.fillMaxWidth().clickable { editing = true }.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Avatar(me.name, 64.dp)
+            Avatar(me.name, 64.dp, photo = Extra.userPhoto(me.id, me.avatarV))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(me.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -101,12 +101,38 @@ fun InfoTab() {
             }
         }
 
+        ProfileExtras()
+
         SectionTitle("RENKLER")
         ColorRow("Üst bar ve vurgu", Repo.accentColor) { Repo.setColor("accent", it) }
         ColorRow("Gönderdiğim mesaj", Repo.outColor) { Repo.setColor("out", it) }
         ColorRow("Gelen mesaj", Repo.inColor) { Repo.setColor("in", it) }
         ColorRow("Sohbet arka planı", Repo.bgColor) { Repo.setColor("bg", it) }
         TextButton(onClick = { Repo.resetColors() }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Renkleri varsayılana döndür") }
+
+        SectionTitle("ARAMA VE VERİ")
+        var callQ by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Store.callQuality) }
+        var saver by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Store.dataSaver) }
+        Text(
+            "Arama ve ekran paylaşımı çözünürlüğü",
+            fontSize = 15.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+        for (q in listOf(100, 75, 50)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = callQ == q, onClick = { callQ = q; Store.callQuality = q })
+                Text("%$q" + if (q == 75) " (önerilen)" else "")
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Veri tasarrufu", fontSize = 15.sp)
+                Text(
+                    "Aramalarda en düşük çözünürlük ve akıcılık, GIF'lerde küçük boy, resimler dokununca yüklenir.",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = saver, onCheckedChange = { saver = it; Store.dataSaver = it })
+        }
 
         SectionTitle("ARKA PLAN")
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {

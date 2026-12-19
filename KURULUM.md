@@ -151,3 +151,13 @@ Anahtar yoksa uygulama çalışır, yalnızca GIF seçici "anahtar eklenmemiş" 
 - Medya cihazlar arasında doğrudan (WebRTC, DTLS-SRTP) akar; sunucu yalnız sinyalleşmeyi iletir.
 - Aynı Wi-Fi/iyi ağlarda ek ayar gerekmez (Google STUN). Mobil veri / katı NAT'ta bağlanmak için TURN gerekir: ücretsiz bir TURN hesabı (ör. Metered) açıp Render'da şu ortam değişkenlerini ekle:
   `TURN_URLS` (virgülle ayrılmış, ör. `turn:...:80,turns:...:443`), `TURN_USER`, `TURN_PASS`.
+
+## v2.1
+- Ayarlar > ARAMA VE VERİ: arama/ekran paylaşımı çözünürlüğü (%100 / %75 / %50) ve veri tasarrufu.
+- Arama ekranında sol üstteki geri okuyla mesajlara dönülür; üstte yeşil "Aramaya dön" çubuğu kalır.
+- Dosya yöneticisi/galeri "Paylaş" menüsünde Vatsabun görünür; sohbet seçilip gönderilir.
+- GIF: KLIPY yanıt biçimi (`data.data[].file.{sm,md}.gif.url`) belgelerine göre düzeltildi.
+- Durumlar (24 saat, yazı/foto), Topluluklar (Duyurular grubu + gruplar, katılma yönetici onayıyla), profil ve grup fotoğrafı, profil görünürlüğü (herkes / ortak sohbetliler / seçilen kişiler).
+- İki / üç adımlı doğrulama (Ayarlar > Bilgiler): açıkken girişte e-postana kod gelir. Telefon numaran varsa ve sunucuda SMS hizmeti kuruluysa ikinci bir kod da SMS ile gelir; hesap kurtarma kodu da numaraya gider.
+  SMS için Render ortam değişkenleri (Twilio hesabı gerekir, ücretlidir): `TWILIO_SID`, `TWILIO_TOKEN`, `TWILIO_FROM`. Tanımlı değilse yalnız e-posta kodu istenir.
+- Not: durumlar ve profil/grup fotoğrafları uçtan uca şifreli değildir (sunucuda düz saklanır); mesajlar ve sohbet dosyaları şifreli kalır.

@@ -100,7 +100,49 @@ object CallManager {
     private val timeout = Runnable { if (phase == CallPhase.OUTGOING || phase == CallPhase.INCOMING) hangUp("Cevap yok") }
     private val connectTimeout = Runnable { if (phase == CallPhase.CONNECTING) hangUp("Bağlantı kurulamadı") }
 
+    /** Ana ekranda küçük "aramaya dön" çubuğu gösterilsin diye arama ekranı küçültülebilir. */
+    var minimized by mutableStateOf(false)
+
     val inCall: Boolean get() = phase != CallPhase.IDLE
+
+    /** Çözünürlük yüzdesi (veri tasarrufunda 50). */
+    private fun quality(): Int = if (Store.dataSaver) 50 else Store.callQuality
+    private fun fps(screen: Boolean): Int = if (Store.dataSaver) 10 else if (screen) 15 else 24
+
+    /** Giden video bit hızı sınırı. */
+    private fun applyBitrate() {
+        val s = videoSender ?: return
+        try {
+            val q = quality()
+            val p = s.parameters
+            val bps = when {
+                Store.dataSaver -> 250_000
+                q >= 100 -> 1_500_000
+                q >= 75 -> 900_000
+                else -> 450_000
+            }
+            for (e in p.encodings) e.maxBitrateBps = bps
+            s.setParameters(p)
+        } catch (_: Exception) { }
+    }
+
+    /** Telefon döndürülünce ekran paylaşımı boyutunu yeni yönle yenile. */
+    fun onOrientation() {
+        val c = capturer
+        if (screenOn && c is ScreenCapturerAndroid) {
+            val (w, h) = screenSize()
+            try { c.changeCaptureFormat(w, h, fps(true)) } catch (_: Exception) { }
+        }
+    }
+
+    private fun screenSize(): Pair<Int, Int> {
+        val m = ctx.resources.displayMetrics
+        val f = quality() / 100f
+        // 100% = ekranın yarısı kadar piksel (yeterince net, veri dostu)
+        val w = ((m.widthPixels * 0.5f * f * 1.0f).toInt().coerceAtLeast(240)) and 1.inv()
+        val h = ((m.heightPixels * 0.5f * f * 1.0f).toInt().coerceAtLeast(240)) and 1.inv()
+        return w to h
+    }
 
     private fun post(f: () -> Unit) { main.post(f) }
 
@@ -298,6 +340,7 @@ object CallManager {
                             status = ""
                             startedAt = System.currentTimeMillis()
                             announceVideo()
+                            applyBitrate()
                         }
                         PeerConnection.PeerConnectionState.FAILED -> if (inCall) hangUp("Bağlantı koptu")
                         PeerConnection.PeerConnectionState.DISCONNECTED -> if (phase == CallPhase.ACTIVE) status = "Bağlantı zayıf..."
@@ -331,6 +374,7 @@ object CallManager {
         helper = SurfaceTextureHelper.create("capture", eglBase.eglBaseContext)
         videoTrackOut = f.createVideoTrack("v0", videoSource).also { it.setEnabled(true) }
         videoSender = p.addTrack(videoTrackOut, listOf("vs"))
+        applyBitrate()
         if (video) startCamera()
     }
 
@@ -371,7 +415,8 @@ object CallManager {
                 ?: names.firstOrNull() ?: return
             val cap = en.createCapturer(name, null)
             cap.initialize(h, ctx, src.capturerObserver)
-            cap.startCapture(960, 540, 24)
+            val f = quality() / 100f
+            cap.startCapture(((960 * f).toInt() and 1.inv()).coerceAtLeast(320), ((540 * f).toInt() and 1.inv()).coerceAtLeast(180), fps(false))
             src.setIsScreencast(false)
             capturer = cap
             capturing = true
@@ -433,10 +478,8 @@ object CallManager {
                 })
                 cap.initialize(h, ctx, src.capturerObserver)
                 src.setIsScreencast(true)
-                val m = ctx.resources.displayMetrics
-                val w = (m.widthPixels / 2).coerceAtLeast(360) and 1.inv()
-                val hh = (m.heightPixels / 2).coerceAtLeast(640) and 1.inv()
-                cap.startCapture(w, hh, 15)
+                val (w, hh) = screenSize()
+                cap.startCapture(w, hh, fps(true))
                 capturer = cap
                 capturing = true
                 screenOn = true
@@ -499,6 +542,7 @@ object CallManager {
     private fun reset() {
         main.removeCallbacks(timeout)
         main.removeCallbacks(connectTimeout)
+        minimized = false
         micOn = true; screenOn = false; camOn = false; remoteCam = false; remoteScreen = false
         frontCamera = true; startedAt = 0L; status = ""
         remoteSet = false; pendingIce.clear()

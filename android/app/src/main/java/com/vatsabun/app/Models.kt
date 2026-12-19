@@ -7,9 +7,13 @@ data class Me(
     val phone: String?,
     val about: String,
     val publicKey: String,
+    val avatarV: Long = 0,
+    val twoFactor: Boolean = false,
+    val visibility: String = "everyone",
+    val smsAvailable: Boolean = false,
 )
 
-data class UserLite(val id: String, val name: String, val about: String, val publicKey: String)
+data class UserLite(val id: String, val name: String, val about: String, val publicKey: String, val avatarV: Long = 0)
 
 data class Member(
     val id: String,
@@ -19,6 +23,7 @@ data class Member(
     val role: String,
     val lastReadId: Int,
     val online: Boolean,
+    val avatarV: Long = 0,
 )
 
 /** Sunucudan gelen şifreli mesaj. */
@@ -71,6 +76,7 @@ data class Chat(
     val lastMessage: RawMsg?,
     val members: List<Member>,
     val pinnedMessageId: Int? = null,
+    val avatarV: Long = 0,
 ) {
     val isGroup: Boolean get() = type == "group"
 }

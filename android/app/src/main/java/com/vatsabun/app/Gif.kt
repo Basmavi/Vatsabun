@@ -77,27 +77,44 @@ object GifApi {
         }
     }
 
+    private fun gifUrl(file: JSONObject?, vararg sizes: String): String? {
+        if (file == null) return null
+        for (sz in sizes) {
+            val u = file.optJSONObject(sz)?.optJSONObject("gif")?.optString("url", "") ?: ""
+            if (u.startsWith("https://")) return u
+        }
+        return null
+    }
+
     suspend fun search(q: String): List<GifItem> = withContext(Dispatchers.IO) {
-        val base = "https://api.klipy.com/api/v1/${BuildConfig.KLIPY_KEY}/gifs/"
+        val key = Uri.encode(BuildConfig.KLIPY_KEY.trim())
+        val base = "https://api.klipy.com/api/v1/$key/gifs/"
         val url = (if (q.isBlank()) base + "trending?" else base + "search?q=" + Uri.encode(q) + "&") +
-            "per_page=24&customer_id=vatsabun&rating=pg-13"
+            "page=1&per_page=24&customer_id=vatsabun&content_filter=medium"
         client.newCall(Request.Builder().url(url).build()).execute().use { r ->
-            if (!r.isSuccessful) throw IllegalStateException("GIF servisi yanıt vermedi (${r.code}).")
+            if (!r.isSuccessful) {
+                throw IllegalStateException(
+                    if (r.code == 401 || r.code == 403 || r.code == 404) "GIF anahtarı kabul edilmedi (${r.code}). KLIPY_KEY'i kontrol et."
+                    else "GIF servisi yanıt vermedi (${r.code}).",
+                )
+            }
             val j = JSONObject(r.body?.string() ?: "{}")
             val arr = j.optJSONObject("data")?.optJSONArray("data") ?: j.optJSONArray("data") ?: JSONArray()
             val items = ArrayList<GifItem>()
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                val urls = ArrayList<Pair<String, String>>()
-                collect(o.opt("files"), "files", urls)
-                if (urls.isEmpty()) continue
-                fun pick(vararg hints: String): String? {
-                    for (h in hints) urls.firstOrNull { (p, u) -> p.contains(h) && u.contains(".gif") }?.let { return it.second }
-                    return null
+                val file = o.optJSONObject("file") ?: o.optJSONObject("files")
+                val preview = gifUrl(file, "sm", "xs", "md", "hd")
+                val full = gifUrl(file, "md", "sm", "hd", "xs")
+                if (preview != null && full != null) {
+                    items.add(GifItem(preview, if (Store.dataSaver) (gifUrl(file, "sm", "xs", "md") ?: full) else full))
+                    continue
                 }
-                val preview = pick("tiny", "sm", "small", "preview", "nano") ?: urls.first().second
-                val full = pick("md", "medium") ?: pick("sm", "small", "tiny") ?: urls.first().second
-                items.add(GifItem(preview, full))
+                // yedek: yapıdan bağımsız, bulunan ilk gif adresi
+                val urls = ArrayList<Pair<String, String>>()
+                collect(o, "", urls)
+                val g = urls.firstOrNull { it.second.contains(".gif") }?.second ?: continue
+                items.add(GifItem(g, g))
             }
             items
         }
@@ -212,14 +229,16 @@ fun ImageBubble(chatId: String, f: FileInfo, onOpen: () -> Unit, onLong: () -> U
     val loader = gifLoader()
     var file by remember(f.id) { mutableStateOf<File?>(null) }
     var failed by remember(f.id) { mutableStateOf(false) }
-    LaunchedEffect(f.id) {
+    var allowed by remember(f.id) { mutableStateOf(!Store.dataSaver) }
+    LaunchedEffect(f.id, allowed) {
+        if (!allowed) return@LaunchedEffect
         try { if (f.size <= 10L * 1024 * 1024) file = Repo.fetchFile(chatId, f) else failed = true }
         catch (e: Exception) { failed = true }
     }
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
     val mod = Modifier.size(width = 220.dp, height = 220.dp).clip(shape)
         .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-        .combinedClickableCompat(onOpen, onLong)
+        .combinedClickableCompat({ if (allowed) onOpen() else allowed = true }, onLong)
     Box(mod, contentAlignment = Alignment.Center) {
         val fl = file
         when {
@@ -227,6 +246,7 @@ fun ImageBubble(chatId: String, f: FileInfo, onOpen: () -> Unit, onLong: () -> U
                 model = ImageRequest.Builder(ctx).data(fl).build(), imageLoader = loader,
                 contentDescription = f.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
             )
+            !allowed -> Text("Dokunarak yükle", fontSize = 13.sp)
             failed -> Text("Görsel açılamadı", fontSize = 13.sp)
             else -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
         }

@@ -116,7 +116,7 @@ private val avatarPalette = listOf(
 )
 
 @Composable
-fun Avatar(name: String, size: Dp = 48.dp, group: Boolean = false) {
+fun Avatar(name: String, size: Dp = 48.dp, group: Boolean = false, photo: String? = null) {
     val idx = (name.hashCode() and 0x7fffffff) % avatarPalette.size
     val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
     Box(
@@ -133,6 +133,7 @@ fun Avatar(name: String, size: Dp = 48.dp, group: Boolean = false) {
             fontWeight = FontWeight.Bold,
             fontSize = (size.value * 0.44f).sp,
         )
+        if (photo != null) PhotoImage(photo, Modifier.size(size))
     }
 }
 

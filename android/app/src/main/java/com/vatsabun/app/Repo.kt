@@ -50,7 +50,14 @@ object Repo {
     val hasMore = mutableStateMapOf<String, Boolean>()
     val typing = mutableStateMapOf<String, Long>()
     var notice by mutableStateOf<String?>(null)
+    fun patchMe(f: (Me) -> Me) { me = me?.let(f) }
     var pendingOpen by mutableStateOf<String?>(null)
+
+    /** Başka uygulamadan "Paylaş" ile gelen içerik; kullanıcı sohbet seçene kadar bekler. */
+    var shareUris by mutableStateOf<List<android.net.Uri>>(emptyList())
+    var shareText by mutableStateOf<String?>(null)
+    val hasShare: Boolean get() = shareUris.isNotEmpty() || !shareText.isNullOrBlank()
+    fun clearShare() { shareUris = emptyList(); shareText = null }
     var themeMode by mutableIntStateOf(0)
         private set
     var backgroundOn by mutableStateOf(true)
@@ -125,10 +132,12 @@ object Repo {
             try {
                 val r = withContext(io) { Api.request("GET", "/api/me") }
                 hasRecovery = JSONObject(r.text).optBoolean("hasRecovery", false)
+                me = parseMe(JSONObject(r.text))
             } catch (_: Exception) { }
             refreshChats()
             connectWs()
             applyBackground()
+            Extra.refreshAll()
         }
     }
 
@@ -214,7 +223,23 @@ object Repo {
         val res = withContext(io) {
             Api.request("POST", "/api/auth/login", JSONObject().put("email", email.trim()).put("password", secret))
         }
-        completeSignIn(JSONObject(res.text), password)
+        val j = JSONObject(res.text)
+        if (res.status == 202 || j.optBoolean("twoFactor", false)) {
+            throw TwoFactorRequired(email.trim(), password, j.getString("challengeId"), j.optBoolean("needsPhone", false), j.optBoolean("phoneSkipped", false))
+        }
+        completeSignIn(j, password)
+    }
+
+    /** Parola doğru ama ikinci adım (e-posta / SMS kodu) gerekiyor. */
+    class TwoFactorRequired(
+        val email: String, val password: String, val challengeId: String, val needsPhone: Boolean, val phoneSkipped: Boolean,
+    ) : Exception("two_factor")
+
+    suspend fun finishTwoFactor(t: TwoFactorRequired, emailCode: String, phoneCode: String) {
+        val body = JSONObject().put("challengeId", t.challengeId).put("emailCode", emailCode.trim())
+        if (t.needsPhone) body.put("phoneCode", phoneCode.trim())
+        val res = withContext(io) { Api.request("POST", "/api/auth/login/2fa", body) }
+        completeSignIn(JSONObject(res.text), t.password)
     }
 
     private suspend fun completeSignIn(session: JSONObject, password: String) {
@@ -236,6 +261,8 @@ object Repo {
         u.getString("id"), u.getString("name"), u.optString("email", ""),
         if (u.isNull("phone")) null else u.optString("phone", "").ifEmpty { null },
         u.optString("about", ""), u.getString("publicKey"),
+        u.optDouble("avatarV", 0.0).toLong(), u.optBoolean("twoFactor", false), u.optString("visibility", "everyone"),
+        u.optBoolean("smsAvailable", false),
     )
 
     // ----- hesap kurtarma -----
@@ -355,7 +382,7 @@ object Repo {
                 Member(
                     m.getString("id"), m.optString("name", "?"), m.optString("about", ""),
                     m.getString("publicKey"), m.optString("role", "member"),
-                    m.optInt("lastReadId", 0), m.optBoolean("online", false),
+                    m.optInt("lastReadId", 0), m.optBoolean("online", false), m.optDouble("avatarV", 0.0).toLong(),
                 )
             )
         }
@@ -373,6 +400,7 @@ object Repo {
             lastMessage = if (lm != null) parseRaw(lm) else null,
             members = members,
             pinnedMessageId = if (j.isNull("pinnedMessageId") || !j.has("pinnedMessageId")) null else j.optInt("pinnedMessageId"),
+            avatarV = j.optDouble("avatarV", 0.0).toLong(),
         )
     }
 
@@ -750,7 +778,7 @@ object Repo {
         val out = ArrayList<UserLite>()
         for (i in 0 until arr.length()) {
             val u = arr.getJSONObject(i)
-            out.add(UserLite(u.getString("id"), u.optString("name", "?"), u.optString("about", ""), u.getString("publicKey")))
+            out.add(UserLite(u.getString("id"), u.optString("name", "?"), u.optString("about", ""), u.getString("publicKey"), u.optDouble("avatarV", 0.0).toLong()))
         }
         return out
     }
@@ -910,7 +938,7 @@ object Repo {
                 val mid = if (j.isNull("messageId")) null else j.optInt("messageId")
                 updateChat(cid) { it.copy(pinnedMessageId = mid) }
             }
-            "chat_updated", "profile_updated" -> scope.launch { refreshChats() }
+            "chat_updated", "profile_updated" -> scope.launch { refreshChats(); if (j.optString("type") == "profile_updated") Extra.refreshStatuses() }
             "chat_removed" -> dropChat(j.optString("chatId"))
             "read" -> {
                 val cid = j.optString("chatId")
@@ -919,6 +947,8 @@ object Repo {
                 updateChat(cid) { ch -> ch.copy(members = ch.members.map { if (it.id == uid) it.copy(lastReadId = maxOf(it.lastReadId, upTo)) else it }) }
             }
             "call" -> scope.launch { CallManager.onSignal(j) }
+            "status_updated" -> scope.launch { Extra.refreshStatuses() }
+            "community_updated", "community_request" -> scope.launch { Extra.refreshCommunities() }
             "typing" -> typing[j.optString("chatId") + "|" + j.optString("userId")] = System.currentTimeMillis()
             "presence" -> {
                 val uid = j.optString("userId")

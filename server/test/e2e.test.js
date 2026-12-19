@@ -1,5 +1,6 @@
 'use strict';
 process.env.MAIL_MODE = 'memory';
+process.env.SMS_MODE = 'memory';
 process.env.RATE_LIMIT_DISABLED = '1';
 process.env.JWT_SECRET = 'test-secret';
 if (process.env.TEST_DATABASE_URL) process.env.DATABASE_URL = process.env.TEST_DATABASE_URL; else delete process.env.DATABASE_URL;
@@ -10,6 +11,7 @@ const { randomBytes } = require('node:crypto');
 const WebSocket = require('ws');
 const { start } = require('../src/index');
 const { testInbox } = require('../src/mail');
+const smsBox = require('../src/sms').testInbox;
 const P = require('./protocol');
 
 let srv; let base;
@@ -442,4 +444,178 @@ test('arama sinyalleşmesi: yalnız birebir sohbet üyeleri, çevrimdışına ul
   await new Promise((r2) => setTimeout(r2, 250));
   assert.equal(wa.events.some((e) => e.callId === 'c3') || wb.events.some((e) => e.callId === 'c3' || e.callId === 'c4'), false);
   wa.close(); wb.close(); wc.close();
+});
+
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(40, 7)]);
+
+test('profil/grup fotoğrafı ve gizlilik: herkes / kayıtlı kişiler / belirli kişiler', async () => {
+  const a = await signup('pv-a@example.com', 'parolaA123', 'Pv A', null);
+  const b = await signup('pv-b@example.com', 'parolaB123', 'Pv B', null);
+  const c = await signup('pv-c@example.com', 'parolaC123', 'Pv C', null);
+  assert.equal((await api('PUT', '/api/me/avatar', { token: a.token, raw: Buffer.from('not an image at all') })).json.error, 'invalid_image');
+  const up = await api('PUT', '/api/me/avatar', { token: a.token, raw: JPEG });
+  assert.equal(up.status, 200); assert.ok(up.json.avatarV > 0);
+  await api('PUT', '/api/me', { token: a.token, body: { name: 'Pv A', about: 'merhaba' } });
+  const { r } = await openDirect(a, b);
+  assert.equal(r.status, 201);
+  const view = async (u) => (await api('GET', '/api/chats', { token: u.token })).json.chats[0].members.find((m) => m.id === a.user.id);
+
+  // herkes
+  assert.equal((await view(b)).about, 'merhaba');
+  assert.equal((await api('GET', `/api/avatars/user/${a.user.id}`, { token: b.token })).status, 200);
+  // kayıtlı kişiler: ortak sohbeti olan B görür, olmayan C göremez
+  assert.equal((await api('PUT', '/api/me/privacy', { token: a.token, body: { visibility: 'contacts', allow: [] } })).status, 200);
+  assert.equal((await view(b)).about, 'merhaba');
+  assert.equal((await api('GET', `/api/avatars/user/${a.user.id}`, { token: c.token })).status, 404);
+  // belirli kişiler: yalnız seçilen
+  assert.equal((await api('PUT', '/api/me/privacy', { token: a.token, body: { visibility: 'selected', allow: [c.user.id] } })).status, 200);
+  const hiddenB = await view(b);
+  assert.equal(hiddenB.about, ''); assert.equal(hiddenB.avatarV, 0);
+  assert.equal((await api('GET', `/api/avatars/user/${a.user.id}`, { token: b.token })).status, 404);
+  assert.equal((await api('GET', `/api/avatars/user/${a.user.id}`, { token: c.token })).status, 200);
+  assert.equal((await api('GET', `/api/avatars/user/${a.user.id}`, { token: a.token })).status, 200);
+  assert.equal((await api('PUT', '/api/me/privacy', { token: a.token, body: { visibility: 'bogus' } })).status, 400);
+  assert.equal((await api('GET', '/api/me/privacy', { token: a.token })).json.allow[0].id, c.user.id);
+
+  // grup fotoğrafı: yalnız yönetici; üyeler görür
+  const key = new Uint8Array(randomBytes(32));
+  const g = await api('POST', '/api/chats', { token: a.token, body: {
+    type: 'group', name: 'Foto', myWrappedKey: await P.wrapChatKey(a.id.priv, a.id.pub, key),
+    members: [{ userId: b.user.id, wrappedKey: await P.wrapChatKey(a.id.priv, b.id.pub, key) }] } });
+  const gid = g.json.chatId;
+  assert.equal((await api('PUT', `/api/chats/${gid}/avatar`, { token: b.token, raw: JPEG })).status, 403);
+  assert.equal((await api('PUT', `/api/chats/${gid}/avatar`, { token: a.token, raw: JPEG })).status, 200);
+  assert.equal((await api('GET', `/api/avatars/chat/${gid}`, { token: b.token })).status, 200);
+  assert.equal((await api('GET', `/api/avatars/chat/${gid}`, { token: c.token })).status, 404);
+  const gl = (await api('GET', '/api/chats', { token: b.token })).json.chats.find((x) => x.id === gid);
+  assert.ok(gl.avatarV > 0);
+});
+
+test('durumlar: 24 saatlik metin/foto, yalnız ortak sohbetliler ve görünürlük, görüntüleme listesi', async () => {
+  const a = await signup('st-a@example.com', 'parolaA123', 'St A', null);
+  const b = await signup('st-b@example.com', 'parolaB123', 'St B', null);
+  const c = await signup('st-c@example.com', 'parolaC123', 'St C', null);
+  await openDirect(a, b);
+  assert.equal((await api('POST', '/api/statuses', { token: a.token, body: { text: '' } })).status, 400);
+  const t = await api('POST', '/api/statuses', { token: a.token, body: { text: 'Günaydın', bg: '#112233' } });
+  assert.equal(t.status, 201);
+  const ph = await api('POST', '/api/statuses/photo', { token: a.token, raw: JPEG, headers: { 'x-caption': encodeURIComponent('Çay') } });
+  assert.equal(ph.status, 201);
+  assert.equal((await api('POST', '/api/statuses/photo', { token: a.token, raw: Buffer.from('x'.repeat(30)) })).status, 400);
+
+  const lb = (await api('GET', '/api/statuses', { token: b.token })).json;
+  assert.equal(lb.others.length, 1); assert.equal(lb.others[0].items.length, 2);
+  assert.equal(lb.others[0].items[0].viewed, false);
+  assert.equal((await api('GET', '/api/statuses', { token: c.token })).json.others.length, 0); // ortak sohbet yok
+  assert.equal((await api('GET', `/api/statuses/${ph.json.id}/media`, { token: b.token })).status, 200);
+  assert.equal((await api('GET', `/api/statuses/${ph.json.id}/media`, { token: c.token })).status, 404);
+
+  assert.equal((await api('POST', `/api/statuses/${t.json.id}/view`, { token: b.token })).status, 200);
+  const la = (await api('GET', '/api/statuses', { token: a.token })).json;
+  assert.equal(la.mine.items.find((x) => x.id === t.json.id).views, 1);
+  assert.equal((await api('GET', `/api/statuses/${t.json.id}/views`, { token: a.token })).json.views[0].id, b.user.id);
+  assert.equal((await api('GET', `/api/statuses/${t.json.id}/views`, { token: b.token })).status, 404);
+
+  // gizlilik: belirli kişiler (B yok) -> B göremez
+  await api('PUT', '/api/me/privacy', { token: a.token, body: { visibility: 'selected', allow: [c.user.id] } });
+  assert.equal((await api('GET', '/api/statuses', { token: b.token })).json.others.length, 0);
+  // silme yalnız sahibi
+  await api('DELETE', `/api/statuses/${t.json.id}`, { token: b.token });
+  assert.equal((await api('GET', '/api/statuses', { token: a.token })).json.mine.items.length, 2);
+  await api('DELETE', `/api/statuses/${t.json.id}`, { token: a.token });
+  assert.equal((await api('GET', '/api/statuses', { token: a.token })).json.mine.items.length, 1);
+});
+
+test('2 ve 3 adımlı doğrulama: e-posta kodu, telefon varsa ikinci kod, SMS yoksa yalnız e-posta', async () => {
+  const a = await signup('tf-a@example.com', 'parolaA123', 'Tf A', null);
+  const secret = await P.authSecret('tf-a@example.com', 'parolaA123');
+  assert.equal((await api('PUT', '/api/me/security', { token: a.token, body: { twoFactor: true, password: 'x'.repeat(128) } })).status, 401);
+  assert.equal((await api('PUT', '/api/me/security', { token: a.token, body: { twoFactor: true, password: secret } })).json.twoFactor, true);
+
+  // yalnız e-posta: 2 adım
+  const l1 = await api('POST', '/api/auth/login', { body: { email: 'tf-a@example.com', password: secret } });
+  assert.equal(l1.status, 202); assert.equal(l1.json.needsPhone, false); assert.equal(l1.json.token, undefined);
+  const cid = l1.json.challengeId;
+  assert.equal((await api('POST', '/api/auth/login/2fa', { body: { challengeId: cid, emailCode: '000000' } })).status, 400);
+  const ok = await api('POST', '/api/auth/login/2fa', { body: { challengeId: cid, emailCode: testInbox.get('tf-a@example.com') } });
+  assert.equal(ok.status, 200); assert.ok(ok.json.token); assert.ok(ok.json.encPrivateKey);
+  assert.equal((await api('POST', '/api/auth/login/2fa', { body: { challengeId: cid, emailCode: testInbox.get('tf-a@example.com') } })).status, 400); // tek kullanımlık
+
+  // telefon + SMS: 3 adım, iki farklı kod
+  const b = await signup('tf-b@example.com', 'parolaB123', 'Tf B', '+905559998877');
+  const sb = await P.authSecret('tf-b@example.com', 'parolaB123');
+  await api('PUT', '/api/me/security', { token: b.token, body: { twoFactor: true, password: sb } });
+  const l2 = await api('POST', '/api/auth/login', { body: { email: 'tf-b@example.com', password: sb } });
+  assert.equal(l2.status, 202); assert.equal(l2.json.needsPhone, true);
+  const em = testInbox.get('tf-b@example.com');
+  const smsCode = /(\d{6})/.exec(smsBox.get('+905559998877'))[1];
+  assert.notEqual(em, smsCode);
+  assert.equal((await api('POST', '/api/auth/login/2fa', { body: { challengeId: l2.json.challengeId, emailCode: em } })).status, 400); // telefon kodu eksik
+  const l3 = await api('POST', '/api/auth/login', { body: { email: 'tf-b@example.com', password: sb } });
+  const em3 = testInbox.get('tf-b@example.com'); const sm3 = /(\d{6})/.exec(smsBox.get('+905559998877'))[1];
+  assert.equal((await api('POST', '/api/auth/login/2fa', { body: { challengeId: l3.json.challengeId, emailCode: em3, phoneCode: sm3 } })).status, 200);
+
+  // SMS servisi yok: numara olsa da yalnız e-posta kodu
+  delete process.env.SMS_MODE;
+  try {
+    const l4 = await api('POST', '/api/auth/login', { body: { email: 'tf-b@example.com', password: sb } });
+    assert.equal(l4.json.needsPhone, false); assert.equal(l4.json.phoneSkipped, true);
+  } finally { process.env.SMS_MODE = 'memory'; }
+
+  // kurtarma kodu numaraya da gider
+  await api('POST', '/api/auth/recover/request', { body: { email: 'tf-b@example.com' } });
+  assert.match(smsBox.get('+905559998877'), /\d{6}/);
+});
+
+test('topluluklar: duyuru grubu, gruplar, katılma isteği ve yönetici onayı', async () => {
+  const a = await signup('cm-a@example.com', 'parolaA123', 'Cm A', null);
+  const b = await signup('cm-b@example.com', 'parolaB123', 'Cm B', null);
+  const mkGroup = async (u, name, others) => {
+    const key = new Uint8Array(randomBytes(32));
+    const r = await api('POST', '/api/chats', { token: u.token, body: {
+      type: 'group', name, myWrappedKey: await P.wrapChatKey(u.id.priv, u.id.pub, key),
+      members: await Promise.all(others.map(async (o) => ({ userId: o.user.id, wrappedKey: await P.wrapChatKey(u.id.priv, o.id.pub, key) }))) } });
+    return { id: r.json.chatId, key };
+  };
+  const ann = await mkGroup(a, 'Site - Duyurular', [b]);
+  const g1 = await mkGroup(a, 'Site Sohbet', []).catch(() => null);
+  assert.equal(g1.id, undefined); // üye olmadan grup kurulamaz
+  const g2 = await mkGroup(a, 'Site Sohbet', [b]);
+  // b yeni bir grup kurup a'yı eklemez; b'nin grubuna a yönetici değil
+  const bgroup = await mkGroup(b, 'B Grubu', [a]);
+
+  assert.equal((await api('POST', '/api/communities', { token: b.token, body: { name: 'X', announceChatId: ann.id } })).status, 400); // admin değil
+  const cm = await api('POST', '/api/communities', { token: a.token, body: { name: 'Site', description: 'Apartman', announceChatId: ann.id } });
+  assert.equal(cm.status, 201);
+  assert.equal((await api('POST', '/api/communities', { token: a.token, body: { name: 'Y', announceChatId: ann.id } })).status, 409);
+  assert.equal((await api('POST', `/api/communities/${cm.json.id}/groups`, { token: a.token, body: { chatId: bgroup.id } })).status, 400); // grubun yöneticisi değil
+  assert.equal((await api('POST', `/api/communities/${cm.json.id}/groups`, { token: b.token, body: { chatId: g2.id } })).status, 403);
+
+  const c3 = await signup('cm-c@example.com', 'parolaC123', 'Cm C', null);
+  const g4 = await mkGroup(a, 'Gizli Oda', [c3]);
+  assert.equal((await api('POST', `/api/communities/${cm.json.id}/groups`, { token: a.token, body: { chatId: g4.id } })).status, 200);
+  assert.equal((await api('POST', `/api/communities/${cm.json.id}/groups`, { token: a.token, body: { chatId: g2.id } })).status, 200);
+
+  const list = (await api('GET', '/api/communities', { token: b.token })).json.communities;
+  assert.equal(list.length, 1); assert.equal(list[0].role, 'member'); assert.equal(list[0].groups.length, 2);
+  const gizli = list[0].groups.find((x) => x.chatId === g4.id);
+  assert.equal(gizli.joined, false);
+  assert.equal((await api('GET', '/api/communities', { token: c3.token })).json.communities.length, 0); // duyuru grubunda değil
+
+  // b gizli odaya katılma isteği yollar; yönetici görür ve ekler
+  assert.equal((await api('POST', `/api/communities/${cm.json.id}/groups/${g4.id}/request`, { token: b.token })).status, 200);
+  assert.equal((await api('POST', `/api/communities/${cm.json.id}/groups/${bgroup.id}/request`, { token: b.token })).status, 404);
+  const reqs = (await api('GET', '/api/communities/requests', { token: a.token })).json.requests;
+  assert.equal(reqs.length, 1); assert.equal(reqs[0].userId, b.user.id); assert.ok(reqs[0].publicKey);
+  assert.equal((await api('GET', '/api/communities/requests', { token: b.token })).json.requests.length, 0);
+  const add = await api('POST', `/api/chats/${g4.id}/members`, { token: a.token, body: { userId: b.user.id, wrappedKey: await P.wrapChatKey(a.id.priv, b.id.pub, g4.key) } });
+  assert.equal(add.status, 200);
+  assert.equal((await api('GET', '/api/communities/requests', { token: a.token })).json.requests.length, 0);
+  assert.equal((await api('GET', '/api/communities', { token: b.token })).json.communities[0].groups.find((x) => x.chatId === g4.id).joined, true);
+
+  assert.equal((await api('PUT', `/api/communities/${cm.json.id}`, { token: b.token, body: { name: 'Hack' } })).status, 403);
+  assert.equal((await api('PUT', `/api/communities/${cm.json.id}`, { token: a.token, body: { name: 'Site 2' } })).status, 200);
+  assert.equal((await api('DELETE', `/api/communities/${cm.json.id}/groups/${g2.id}`, { token: a.token })).status, 200);
+  assert.equal((await api('DELETE', `/api/communities/${cm.json.id}`, { token: a.token })).status, 200);
+  assert.equal((await api('GET', '/api/communities', { token: b.token })).json.communities.length, 0);
 });

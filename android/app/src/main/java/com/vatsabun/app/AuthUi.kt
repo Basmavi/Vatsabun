@@ -55,6 +55,8 @@ fun AuthScreen() {
     var recKey by remember { mutableStateOf("") }
     var noKey by remember { mutableStateOf(false) }
     var ticket by remember { mutableStateOf<Repo.RecoverTicket?>(null) }
+    var tf by remember { mutableStateOf<Repo.TwoFactorRequired?>(null) }
+    var code2 by remember { mutableStateOf("") }
     var advanced by remember { mutableStateOf(false) }
     var server by remember { mutableStateOf(Store.serverUrl) }
     var busy by remember { mutableStateOf(false) }
@@ -86,6 +88,11 @@ fun AuthScreen() {
                 run {
                     try {
                         Repo.loginAny(em, password)
+                    } catch (e: Repo.TwoFactorRequired) {
+                        tf = e; code = ""; code2 = ""; mode = 5
+                        info = if (e.needsPhone) "E-postana ve telefonuna birer kod gönderdik. İkisini de gir."
+                        else if (e.phoneSkipped) "E-postana kod gönderdik. (SMS hizmeti kurulu olmadığı için telefon adımı atlandı.)"
+                        else "E-postana bir kod gönderdik."
                     } catch (e: ApiException) {
                         if (e.code == "not_verified") {
                             mode = 2
@@ -124,6 +131,11 @@ fun AuthScreen() {
                     Repo.recoverFinish(em, t, password, if (t.backup != null && !noKey) recKey else null)
                 }
             }
+            5 -> {
+                val t = tf ?: return
+                if (code.trim().length != 6 || (t.needsPhone && code2.trim().length != 6)) { error = "6 haneli kod(lar)ı gir."; return }
+                run { Repo.finishTwoFactor(t, code, code2) }
+            }
             else -> {
                 if (code.trim().length != 6) { error = "6 haneli kodu gir."; return }
                 run { Repo.verify(em, password, code) }
@@ -154,7 +166,7 @@ fun AuthScreen() {
 
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                when (mode) { 0 -> "Giriş yap"; 1 -> "Hesap oluştur"; 3, 4 -> "Hesabı kurtar"; else -> "E-postanı doğrula" },
+                when (mode) { 0 -> "Giriş yap"; 1 -> "Hesap oluştur"; 3, 4 -> "Hesabı kurtar"; 5 -> "Giriş kodları"; else -> "E-postanı doğrula" },
                 fontSize = 22.sp, fontWeight = FontWeight.Bold,
             )
 
@@ -167,7 +179,7 @@ fun AuthScreen() {
             OutlinedTextField(
                 value = email, onValueChange = { email = it },
                 label = { Text(if (mode == 0) "E-posta veya telefon" else "E-posta") },
-                singleLine = true, enabled = mode != 2 && mode != 4, modifier = Modifier.fillMaxWidth(),
+                singleLine = true, enabled = mode != 2 && mode != 4 && mode != 5, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(keyboardType = if (mode == 0) KeyboardType.Text else KeyboardType.Email),
             )
             if (mode == 3) {
@@ -183,7 +195,7 @@ fun AuthScreen() {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 )
             }
-            if (mode != 2 && mode != 3) {
+            if (mode != 2 && mode != 3 && mode != 5) {
                 OutlinedTextField(
                     value = password, onValueChange = { password = it },
                     label = { Text(if (mode == 4) "Yeni parola" else "Parola") },
@@ -212,6 +224,20 @@ fun AuthScreen() {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 )
             }
+            if (mode == 5) {
+                OutlinedTextField(
+                    value = code, onValueChange = { v -> code = v.filter { it.isDigit() }.take(6) },
+                    label = { Text("E-posta kodu (6 hane)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                )
+                if (tf?.needsPhone == true) {
+                    OutlinedTextField(
+                        value = code2, onValueChange = { v -> code2 = v.filter { it.isDigit() }.take(6) },
+                        label = { Text("Telefon (SMS) kodu (6 hane)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    )
+                }
+            }
             if (mode == 2) {
                 Text(
                     "Kod 10 dakika geçerli. Gelen kutunda yoksa spam klasörüne de bak.",
@@ -231,7 +257,7 @@ fun AuthScreen() {
                 if (busy) {
                     CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
                 } else {
-                    Text(when (mode) { 0 -> "Giriş yap"; 1 -> "Kayıt ol"; 3 -> "Kod gönder"; 4 -> "Parolayı yenile"; else -> "Doğrula" }, fontSize = 16.sp)
+                    Text(when (mode) { 0 -> "Giriş yap"; 1 -> "Kayıt ol"; 3 -> "Kod gönder"; 4 -> "Parolayı yenile"; 5 -> "Giriş yap"; else -> "Doğrula" }, fontSize = 16.sp)
                 }
             }
 
@@ -243,6 +269,11 @@ fun AuthScreen() {
                 ) { Text("Kodu tekrar gönder") }
                 TextButton(
                     onClick = { mode = 0; error = null; info = null },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) { Text("Geri dön") }
+            } else if (mode == 5) {
+                TextButton(
+                    onClick = { mode = 0; error = null; info = null; tf = null; code = ""; code2 = "" },
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 ) { Text("Geri dön") }
             } else if (mode == 3 || mode == 4) {

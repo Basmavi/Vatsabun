@@ -75,20 +75,28 @@ fun HomeScreen(onOpenChat: (String) -> Unit, onNewChat: () -> Unit, onNewGroup: 
                             if (unread > 0) { Spacer(Modifier.width(4.dp)); Text("$unread", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                         }
                     },
-                    label = { Text("Sohbetler") },
+                    label = { Text("Sohbetler", fontSize = 10.sp, maxLines = 1) },
                 )
                 NavigationBarItem(
                     selected = tab == 1, onClick = { tab = 1 },
-                    icon = { Ic(G.GROUP) }, label = { Text("Gruplar") },
+                    icon = { Ic(G.STATUS) }, label = { Text("Durumlar", fontSize = 10.sp, maxLines = 1) },
                 )
                 NavigationBarItem(
                     selected = tab == 2, onClick = { tab = 2 },
-                    icon = { Ic(G.INFO) }, label = { Text("Bilgiler") },
+                    icon = { Ic(G.COMMUNITY) }, label = { Text("Topluluk", fontSize = 10.sp, maxLines = 1) },
+                )
+                NavigationBarItem(
+                    selected = tab == 3, onClick = { tab = 3 },
+                    icon = { Ic(G.GROUP) }, label = { Text("Gruplar", fontSize = 10.sp, maxLines = 1) },
+                )
+                NavigationBarItem(
+                    selected = tab == 4, onClick = { tab = 4 },
+                    icon = { Ic(G.INFO) }, label = { Text("Bilgiler", fontSize = 10.sp, maxLines = 1) },
                 )
             }
         },
         floatingActionButton = {
-            if (tab != 2) {
+            if (tab == 0 || tab == 3) {
                 FloatingActionButton(
                     onClick = { if (tab == 0) onNewChat() else onNewGroup() },
                     containerColor = BrandOrange, contentColor = Color.White,
@@ -120,7 +128,9 @@ fun HomeScreen(onOpenChat: (String) -> Unit, onNewChat: () -> Unit, onNewGroup: 
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (tab) {
                     0 -> ChatList(groupsOnly = false, onOpenChat = onOpenChat)
-                    1 -> ChatList(groupsOnly = true, onOpenChat = onOpenChat)
+                    1 -> StatusTab()
+                    2 -> CommunitiesTab(onOpenChat)
+                    3 -> ChatList(groupsOnly = true, onOpenChat = onOpenChat)
                     else -> InfoTab()
                 }
             }
@@ -172,7 +182,7 @@ private fun ChatRow(c: Chat, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            Avatar(title, 52.dp, group = c.isGroup)
+            Avatar(title, 52.dp, group = c.isGroup, photo = Extra.photoOf(c))
             if (!c.isGroup && other?.online == true) {
                 Box(
                     Modifier.align(Alignment.BottomEnd).padding(1.dp).width(13.dp).height(13.dp)

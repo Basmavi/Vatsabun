@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 enum class G {
     CLOSE, CHECK, CHECK2, CLOCK, PIN, LOCK, EDIT, REPLY, TRASH, CLIP, MIC, IMAGE, VIDEO, MUSIC, DOC,
     COPY, BLOCK, PLAY, PAUSE, WARN, CHAT, GROUP, INFO, UP, REC, PHONE, PHONE_OFF, CAMERA, CAMERA_OFF,
-    SPEAKER, EAR, BLUETOOTH, HEADSET, SCREEN, MIC_OFF, FLIP,
+    SPEAKER, EAR, BLUETOOTH, HEADSET, SCREEN, MIC_OFF, FLIP, STATUS, COMMUNITY, PLUS,
 }
 
 @Composable
@@ -115,6 +115,14 @@ private fun DrawScope.drawIc(ic: G, c: Color) {
         G.INFO -> { circle(12f, 12f, 9f); circle(12f, 7.8f, 0.6f, fill = true); line(12f, 11f, 12f, 17f) }
         G.UP -> { line(12f, 19f, 12f, 5f); poly(6f, 11f, 12f, 5f, 18f, 11f) }
         G.REC -> circle(12f, 12f, 6f, fill = true)
+        G.STATUS -> { circle(12f, 12f, 9f); circle(12f, 12f, 4.5f, fill = true) }
+        G.PLUS -> { line(12f, 5f, 12f, 19f); line(5f, 12f, 19f, 12f) }
+        G.COMMUNITY -> {
+            circle(12f, 7f, 2.6f); circle(5.5f, 10f, 2.2f); circle(18.5f, 10f, 2.2f)
+            path { k -> moveTo(7f * k, 20f * k); cubicTo(7f * k, 13f * k, 17f * k, 13f * k, 17f * k, 20f * k) }
+            path { k -> moveTo(2f * k, 18f * k); cubicTo(2f * k, 14f * k, 5f * k, 13.5f * k, 6.5f * k, 14f * k) }
+            path { k -> moveTo(22f * k, 18f * k); cubicTo(22f * k, 14f * k, 19f * k, 13.5f * k, 17.5f * k, 14f * k) }
+        }
         G.PHONE -> path { k ->
             moveTo(6.5f * k, 3.5f * k); lineTo(9.5f * k, 3.5f * k); lineTo(11f * k, 8f * k); lineTo(9f * k, 9.5f * k)
             cubicTo(10f * k, 12f * k, 12f * k, 14f * k, 14.5f * k, 15f * k); lineTo(16f * k, 13f * k)

@@ -243,7 +243,7 @@ fun ChatDetailsScreen(chatId: String, onBack: () -> Unit, onLeft: () -> Unit) {
         BackBar(if (chat.isGroup) "Grup bilgisi" else "Kişi bilgisi", null, onBack)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Avatar(Repo.title(chat), 88.dp, group = chat.isGroup)
+                Avatar(Repo.title(chat), 88.dp, group = chat.isGroup, photo = Extra.photoOf(chat))
                 Spacer(Modifier.height(10.dp))
                 Text(Repo.title(chat), fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 if (chat.isGroup) Text("${chat.members.size} üye", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -251,7 +251,10 @@ fun ChatDetailsScreen(chatId: String, onBack: () -> Unit, onLeft: () -> Unit) {
                     val o = Repo.otherMember(chat)
                     if (o != null && o.about.isNotEmpty()) Text(o.about, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (chat.isGroup && amAdmin) TextButton(onClick = { renaming = true }) { Text("Grup adını değiştir") }
+                if (chat.isGroup && amAdmin) {
+                    TextButton(onClick = { renaming = true }) { Text("Grup adını değiştir") }
+                    GroupPhotoActions(chat)
+                }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
 
@@ -284,7 +287,7 @@ fun ChatDetailsScreen(chatId: String, onBack: () -> Unit, onLeft: () -> Unit) {
                 }
                 for (m in chat.members) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(m.name, 40.dp)
+                        Avatar(m.name, 40.dp, photo = Extra.userPhoto(m.id, m.avatarV))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(if (m.id == me.id) "${m.name} (sen)" else m.name, fontWeight = FontWeight.SemiBold)

@@ -69,6 +69,69 @@ ALTER TABLE messages ADD COLUMN IF NOT EXISTS edited_at DOUBLE PRECISION;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS deleted_at DOUBLE PRECISION;
 ALTER TABLE chats ADD COLUMN IF NOT EXISTS pinned_message_id INT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_backup TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS two_factor BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'everyone';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_v DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE chats ADD COLUMN IF NOT EXISTS avatar_v DOUBLE PRECISION NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS avatars (
+  kind     TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  mime     TEXT NOT NULL,
+  data     BYTEA NOT NULL,
+  PRIMARY KEY (kind, owner_id)
+);
+CREATE TABLE IF NOT EXISTS visibility_allow (
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  allowed_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id, allowed_id)
+);
+CREATE TABLE IF NOT EXISTS statuses (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL,
+  text       TEXT NOT NULL DEFAULT '',
+  bg         TEXT NOT NULL DEFAULT '',
+  caption    TEXT NOT NULL DEFAULT '',
+  mime       TEXT,
+  data       BYTEA,
+  created_at DOUBLE PRECISION NOT NULL,
+  expires_at DOUBLE PRECISION NOT NULL
+);
+CREATE INDEX IF NOT EXISTS statuses_user_idx ON statuses(user_id, created_at);
+CREATE TABLE IF NOT EXISTS status_views (
+  status_id TEXT NOT NULL REFERENCES statuses(id) ON DELETE CASCADE,
+  viewer_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  viewed_at DOUBLE PRECISION NOT NULL,
+  PRIMARY KEY (status_id, viewer_id)
+);
+CREATE TABLE IF NOT EXISTS login_challenges (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  email_hash TEXT NOT NULL,
+  phone_hash TEXT,
+  expires_at DOUBLE PRECISION NOT NULL,
+  attempts   INT NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS communities (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  created_by  TEXT NOT NULL,
+  announce_chat TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  created_at  DOUBLE PRECISION NOT NULL
+);
+CREATE TABLE IF NOT EXISTS community_groups (
+  community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE,
+  chat_id      TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  PRIMARY KEY (community_id, chat_id)
+);
+CREATE TABLE IF NOT EXISTS community_requests (
+  community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE,
+  chat_id      TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at   DOUBLE PRECISION NOT NULL,
+  PRIMARY KEY (community_id, chat_id, user_id)
+);
 `;
 
 let impl = null;

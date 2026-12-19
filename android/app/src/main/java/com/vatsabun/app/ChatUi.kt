@@ -194,7 +194,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri", tint = Color.White)
                 }
                 Row(Modifier.weight(1f).clickable { onInfo() }, verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(Repo.title(chat), 40.dp, group = chat.isGroup)
+                    Avatar(Repo.title(chat), 40.dp, group = chat.isGroup, photo = Extra.photoOf(chat))
                     Spacer(Modifier.width(10.dp))
                     Column {
                         Text(Repo.title(chat), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)

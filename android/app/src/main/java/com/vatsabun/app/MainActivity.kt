@@ -53,6 +53,23 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(i: Intent?) {
         val id = i?.getStringExtra("chatId")
         if (id != null) Repo.pendingOpen = id
+        if (i != null && (i.action == Intent.ACTION_SEND || i.action == Intent.ACTION_SEND_MULTIPLE)) {
+            val uris = ArrayList<android.net.Uri>()
+            @Suppress("DEPRECATION")
+            try {
+                if (i.action == Intent.ACTION_SEND) {
+                    (i.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM))?.let { uris.add(it) }
+                } else {
+                    i.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM)?.let { uris.addAll(it) }
+                }
+            } catch (_: Exception) { }
+            val text = i.getStringExtra(Intent.EXTRA_TEXT)
+            if (uris.isNotEmpty() || !text.isNullOrBlank()) {
+                Repo.shareUris = uris.take(10)
+                Repo.shareText = if (uris.isEmpty()) text else null
+                i.action = Intent.ACTION_MAIN   // aynı paylaşım yeniden işlenmesin
+            }
+        }
     }
 
     override fun onStart() {
@@ -97,7 +114,11 @@ private fun SignedInRoot() {
             Repo.pendingOpen = null
         }
     }
-    BackHandler(enabled = stack.size > 1) { stack = stack.dropLast(1) }
+    BackHandler(enabled = stack.size > 1 && !Repo.hasShare) { stack = stack.dropLast(1) }
+    if (Repo.hasShare) {
+        ShareScreen()
+        return
+    }
 
     when (val s = stack.last()) {
         is Screen.Home -> HomeScreen(
