@@ -1,9 +1,7 @@
 name: Vatsabun APK
 
+# Otomatik tetik YOK: yalnızca ac.yml zip'i açıp bitirince (ya da elle "Run workflow" ile) çalışır.
 on:
-  push:
-    branches: [main, master]
-    paths-ignore: ["*.zip"]   # zip yüklemesinde ac.yml açıp derlemeyi kendisi başlatır
   workflow_dispatch:
 
 permissions:
