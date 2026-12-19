@@ -1,6 +1,9 @@
 package com.vatsabun.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -88,7 +91,7 @@ fun InfoTab() {
         if (showRecovery) RecoveryKeyDialog { showRecovery = false }
 
         SectionTitle("GÖRÜNÜM")
-        val themes = listOf("Sistem" to 0, "Açık" to 1, "Koyu" to 2)
+        val themes = listOf("Sistem" to 0, "Açık" to 1, "Koyu" to 2, "Siyah" to 3)
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             for ((label, v) in themes) {
                 Row(Modifier.clickable { Repo.setTheme(v) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -97,6 +100,13 @@ fun InfoTab() {
                 }
             }
         }
+
+        SectionTitle("RENKLER")
+        ColorRow("Üst bar ve vurgu", Repo.accentColor) { Repo.setColor("accent", it) }
+        ColorRow("Gönderdiğim mesaj", Repo.outColor) { Repo.setColor("out", it) }
+        ColorRow("Gelen mesaj", Repo.inColor) { Repo.setColor("in", it) }
+        ColorRow("Sohbet arka planı", Repo.bgColor) { Repo.setColor("bg", it) }
+        TextButton(onClick = { Repo.resetColors() }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Renkleri varsayılana döndür") }
 
         SectionTitle("ARKA PLAN")
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -267,7 +277,7 @@ fun RecoveryKeyDialog(onClose: () -> Unit) {
                 } else {
                     Text(key!!, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     Text("Bunu bir yere yaz ya da kopyalayıp güvenli bir yerde sakla. Bir daha gösterilmez.", fontSize = 13.sp)
-                    TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(key!!)); Repo.notice = "Kopyalandı." }) { Text("📋 Kopyala") }
+                    TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(key!!)); Repo.notice = "Kopyalandı." }) { Text("Kopyala") }
                 }
                 err?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
             }
@@ -285,4 +295,39 @@ fun RecoveryKeyDialog(onClose: () -> Unit) {
         },
         dismissButton = { if (key == null) TextButton(onClick = onClose) { Text("Sonra") } },
     )
+}
+
+private val swatches = listOf(
+    0xFF000000, 0xFFFFFFFF, 0xFF18B764, 0xFFFF8A00, 0xFF3F8EFC, 0xFF8E5CF5,
+    0xFFE53935, 0xFFEC407A, 0xFFFFEB3B, 0xFFD9FDD3, 0xFFEFE7DC, 0xFF1F2937,
+)
+
+/** Renk seçici: hazır renk daireleri ve "varsayılan". 0 = varsayılan. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ColorRow(title: String, current: Int, onPick: (Int) -> Unit) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Text(title, fontSize = 15.sp)
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(top = 6.dp),
+        ) {
+            TextButton(onClick = { onPick(0) }) { Text(if (current == 0) "Varsayılan (seçili)" else "Varsayılan") }
+            for (c in swatches) {
+                val argb = c.toInt()
+                androidx.compose.foundation.layout.Box(
+                    Modifier
+                        .size(34.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(androidx.compose.ui.graphics.Color(argb))
+                        .border(
+                            if (current == argb) 3.dp else 1.dp,
+                            if (current == argb) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            androidx.compose.foundation.shape.CircleShape,
+                        )
+                        .clickable { onPick(argb) },
+                )
+            }
+        }
+    }
 }

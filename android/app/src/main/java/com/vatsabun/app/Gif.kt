@@ -1,0 +1,238 @@
+package com.vatsabun.app
+
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.ImageLoader
+import coil.compose.AsyncImage
+import coil.decode.GifDecoder
+import coil.decode.ImageDecoderDecoder
+import coil.request.ImageRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+class GifItem(val preview: String, val full: String)
+
+/** KLIPY GIF arama (Tenor API'si Haziran 2026'da kapandı). Anahtar derlemede KLIPY_KEY olarak verilir. */
+object GifApi {
+    private val client = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
+
+    val enabled: Boolean get() = BuildConfig.KLIPY_KEY.isNotBlank()
+
+    /** Bir nesnedeki tüm https .gif/.webp adreslerini (anahtar yoluyla birlikte) toplar. */
+    private fun collect(o: Any?, path: String, out: MutableList<Pair<String, String>>) {
+        when (o) {
+            is JSONObject -> for (k in o.keys()) collect(o.opt(k), "$path/$k", out)
+            is JSONArray -> for (i in 0 until o.length()) collect(o.opt(i), "$path/$i", out)
+            is String -> if (o.startsWith("https://") && (o.contains(".gif") || o.contains(".webp"))) out.add(path.lowercase() to o)
+        }
+    }
+
+    suspend fun search(q: String): List<GifItem> = withContext(Dispatchers.IO) {
+        val base = "https://api.klipy.com/api/v1/${BuildConfig.KLIPY_KEY}/gifs/"
+        val url = (if (q.isBlank()) base + "trending?" else base + "search?q=" + Uri.encode(q) + "&") +
+            "per_page=24&customer_id=vatsabun&rating=pg-13"
+        client.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            if (!r.isSuccessful) throw IllegalStateException("GIF servisi yanıt vermedi (${r.code}).")
+            val j = JSONObject(r.body?.string() ?: "{}")
+            val arr = j.optJSONObject("data")?.optJSONArray("data") ?: j.optJSONArray("data") ?: JSONArray()
+            val items = ArrayList<GifItem>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val urls = ArrayList<Pair<String, String>>()
+                collect(o.opt("files"), "files", urls)
+                if (urls.isEmpty()) continue
+                fun pick(vararg hints: String): String? {
+                    for (h in hints) urls.firstOrNull { (p, u) -> p.contains(h) && u.contains(".gif") }?.let { return it.second }
+                    return null
+                }
+                val preview = pick("tiny", "sm", "small", "preview", "nano") ?: urls.first().second
+                val full = pick("md", "medium") ?: pick("sm", "small", "tiny") ?: urls.first().second
+                items.add(GifItem(preview, full))
+            }
+            items
+        }
+    }
+
+    /** GIF'i indirip önbelleğe yazar; Repo.sendFile ile şifreli dosya olarak gönderilir. */
+    suspend fun download(ctx: Context, item: GifItem): File = withContext(Dispatchers.IO) {
+        client.newCall(Request.Builder().url(item.full).build()).execute().use { r ->
+            if (!r.isSuccessful) throw IllegalStateException("GIF indirilemedi.")
+            val bytes = r.body?.bytes() ?: throw IllegalStateException("GIF boş geldi.")
+            if (bytes.size > Repo.MAX_FILE_BYTES) throw IllegalStateException("GIF çok büyük.")
+            File(ctx.cacheDir, "gif_${System.currentTimeMillis()}.gif").also { it.writeBytes(bytes) }
+        }
+    }
+}
+
+@Composable
+fun gifLoader(): ImageLoader {
+    val ctx = LocalContext.current
+    return remember {
+        ImageLoader.Builder(ctx).components {
+            if (Build.VERSION.SDK_INT >= 28) add(ImageDecoderDecoder.Factory()) else add(GifDecoder.Factory())
+        }.build()
+    }
+}
+
+/** Tam ekran GIF seçici: arama kutusu + ızgara. */
+@Composable
+fun GifPicker(onPick: (File) -> Unit, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val loader = gifLoader()
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    var gifs by remember { mutableStateOf<List<GifItem>>(emptyList()) }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    fun load(q: String) {
+        scope.launch {
+            busy = true; err = null
+            try {
+                gifs = GifApi.search(q)
+                if (gifs.isEmpty()) err = "GIF bulunamadı."
+            } catch (e: Exception) { err = e.message ?: "GIF yüklenemedi." }
+            busy = false
+        }
+    }
+    LaunchedEffect(Unit) { if (GifApi.enabled) load("") }
+    // yazdıkça kısa bekleyip ara
+    LaunchedEffect(query) {
+        if (!GifApi.enabled) return@LaunchedEffect
+        delay(450)
+        load(query.trim())
+    }
+
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().padding(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = query, onValueChange = { query = it },
+                        placeholder = { Text("GIF ara") }, singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { load(query.trim()) }),
+                    )
+                    TextButton(onClick = onClose) { Ic(G.CLOSE, 22.dp) }
+                }
+                if (!GifApi.enabled) {
+                    Text(
+                        "GIF anahtarı eklenmemiş. GitHub depo ayarlarına KLIPY_KEY adlı bir gizli anahtar ekleyip yeniden derle.",
+                        modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error,
+                    )
+                } else {
+                    if (busy) Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                    }
+                    err?.let { Text(it, modifier = Modifier.padding(8.dp), color = MaterialTheme.colorScheme.error, fontSize = 14.sp) }
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        contentPadding = PaddingValues(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        items(gifs) { g ->
+                            AsyncImage(
+                                model = ImageRequest.Builder(ctx).data(g.preview).crossfade(true).build(),
+                                imageLoader = loader, contentDescription = "GIF",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .clickable {
+                                        scope.launch {
+                                            try { onPick(GifApi.download(ctx, g)) }
+                                            catch (e: Exception) { Repo.notice = e.message ?: "GIF indirilemedi." }
+                                        }
+                                    },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Sohbet içinde görsel/GIF: şifreyi çözüp küçük resim olarak gösterir, dokununca açar. */
+@Composable
+fun ImageBubble(chatId: String, f: FileInfo, onOpen: () -> Unit, onLong: () -> Unit) {
+    val ctx = LocalContext.current
+    val loader = gifLoader()
+    var file by remember(f.id) { mutableStateOf<File?>(null) }
+    var failed by remember(f.id) { mutableStateOf(false) }
+    LaunchedEffect(f.id) {
+        try { if (f.size <= 10L * 1024 * 1024) file = Repo.fetchFile(chatId, f) else failed = true }
+        catch (e: Exception) { failed = true }
+    }
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
+    val mod = Modifier.size(width = 220.dp, height = 220.dp).clip(shape)
+        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+        .combinedClickableCompat(onOpen, onLong)
+    Box(mod, contentAlignment = Alignment.Center) {
+        val fl = file
+        when {
+            fl != null -> AsyncImage(
+                model = ImageRequest.Builder(ctx).data(fl).build(), imageLoader = loader,
+                contentDescription = f.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+            )
+            failed -> Text("Görsel açılamadı", fontSize = 13.sp)
+            else -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun Modifier.combinedClickableCompat(onClick: () -> Unit, onLong: () -> Unit): Modifier =
+    this.then(Modifier.combinedClickable(onClick = onClick, onLongClick = onLong))

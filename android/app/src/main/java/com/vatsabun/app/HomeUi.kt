@@ -69,16 +69,21 @@ fun HomeScreen(onOpenChat: (String) -> Unit, onNewChat: () -> Unit, onNewGroup: 
                 val unread = Repo.chats.sumOf { it.unread }
                 NavigationBarItem(
                     selected = tab == 0, onClick = { tab = 0 },
-                    icon = { Text(if (unread > 0) "💬 $unread" else "💬", fontSize = 20.sp) },
+                    icon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Ic(G.CHAT)
+                            if (unread > 0) { Spacer(Modifier.width(4.dp)); Text("$unread", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        }
+                    },
                     label = { Text("Sohbetler") },
                 )
                 NavigationBarItem(
                     selected = tab == 1, onClick = { tab = 1 },
-                    icon = { Text("👥", fontSize = 20.sp) }, label = { Text("Gruplar") },
+                    icon = { Ic(G.GROUP) }, label = { Text("Gruplar") },
                 )
                 NavigationBarItem(
                     selected = tab == 2, onClick = { tab = 2 },
-                    icon = { Text("ℹ️", fontSize = 20.sp) }, label = { Text("Bilgiler") },
+                    icon = { Ic(G.INFO) }, label = { Text("Bilgiler") },
                 )
             }
         },
@@ -104,7 +109,7 @@ fun HomeScreen(onOpenChat: (String) -> Unit, onNewChat: () -> Unit, onNewGroup: 
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("⬆️", fontSize = 18.sp)
+                    Ic(G.UP, 20.dp, Color.White)
                     Spacer(Modifier.width(8.dp))
                     Text(
                         "Yeni sürüm var (${Updater.latest}). İndirmek için dokun.",

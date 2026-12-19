@@ -31,6 +31,10 @@ object Store {
         get() = prefs.getInt("theme", 0)
         set(v) { prefs.edit().putInt("theme", v).apply() }
 
+    /** Özel renkler (ARGB, 0 = varsayılan): vurgu/üst bar, giden mesaj, gelen mesaj, sohbet arka planı. */
+    fun color(name: String): Int = prefs.getInt("c_$name", 0)
+    fun setColor(name: String, v: Int) { prefs.edit().putInt("c_$name", v).apply() }
+
     var background: Boolean
         get() = prefs.getBoolean("background", true)
         set(v) { prefs.edit().putBoolean("background", v).apply() }

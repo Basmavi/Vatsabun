@@ -113,6 +113,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
     var menuFor by remember { mutableStateOf<Msg?>(null) }
     var confirmDelete by remember { mutableStateOf<Msg?>(null) }
     var showAttach by remember { mutableStateOf(false) }
+    var showGif by remember { mutableStateOf(false) }
 
     fun finishRecording() {
         val r = Recorder.stop()
@@ -216,7 +217,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                     Modifier.fillMaxWidth().clickable { jumpTo(pinned.id) }.padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("📌", fontSize = 16.sp)
+                    Ic(G.PIN, 18.dp)
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text("Sabitlenmiş mesaj", fontSize = 11.sp, color = BrandOrange, fontWeight = FontWeight.Bold)
@@ -225,7 +226,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                             fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    TextButton(onClick = { Repo.pinMessage(chatId, null) }) { Text("✕") }
+                    TextButton(onClick = { Repo.pinMessage(chatId, null) }) { Ic(G.CLOSE, 18.dp) }
                 }
             }
         }
@@ -255,7 +256,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                     Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
                         Surface(shape = RoundedCornerShape(10.dp), color = bubbleIn()) {
                             Text(
-                                "🔒 Mesajlar uçtan uca şifrelidir (AES-256). Sunucu içeriği okuyamaz.",
+                                "Mesajlar uçtan uca şifrelidir (AES-256). Sunucu içeriği okuyamaz.",
                                 fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -272,7 +273,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            if (editing != null) "✏️ Mesajı düzenle" else "↩ " + Repo.senderName(chat, bar.senderId),
+                            if (editing != null) "Mesajı düzenle" else "Yanıt: " + Repo.senderName(chat, bar.senderId),
                             fontSize = 12.sp, color = BrandOrange, fontWeight = FontWeight.Bold,
                         )
                         Text(
@@ -281,15 +282,15 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    TextButton(onClick = { if (editing != null) { editing = null; input = "" }; replyTo = null }) { Text("✕") }
+                    TextButton(onClick = { if (editing != null) { editing = null; input = "" }; replyTo = null }) { Ic(G.CLOSE, 18.dp) }
                 }
             }
         }
 
         if (Recorder.active) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { Recorder.cancel() }) { Text("🗑", fontSize = 22.sp) }
-                Text("🔴", fontSize = 14.sp)
+                TextButton(onClick = { Recorder.cancel() }) { Ic(G.TRASH, 24.dp) }
+                Ic(G.REC, 16.dp, Color(0xFFD32F2F))
                 Spacer(Modifier.width(8.dp))
                 Text(
                     Repo.fmtDur(Recorder.seconds) + " / " + Repo.fmtDur(Recorder.MAX_SECONDS),
@@ -301,7 +302,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                 ) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gönder", tint = Color.White) }
             }
         } else Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
-            if (editing == null) TextButton(onClick = { showAttach = true }) { Text("📎", fontSize = 22.sp) }
+            if (editing == null) TextButton(onClick = { showAttach = true }) { Ic(G.CLIP, 24.dp) }
             OutlinedTextField(
                 value = input,
                 onValueChange = {
@@ -343,10 +344,15 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 if (hasText || editing != null) Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gönder", tint = Color.White)
-                else Text("🎤", fontSize = 22.sp)
+                else Ic(G.MIC, 24.dp, Color.White)
             }
         }
     }
+
+    if (showGif) GifPicker(
+        onPick = { f -> showGif = false; Repo.sendFile(chatId, Uri.fromFile(f), nameOverride = "GIF.gif", mimeOverride = "image/gif") },
+        onClose = { showGif = false },
+    )
 
     // Ek menüsü
     if (showAttach) {
@@ -355,16 +361,28 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
             title = { Text("Ne göndermek istersin?") },
             text = {
                 Column {
-                    for ((label, mime) in listOf(
-                        "🖼  Fotoğraf" to "image/*", "🎬  Video" to "video/*",
-                        "🎵  Müzik / ses" to "audio/*", "📄  Belge / diğer dosya" to "*/*",
+                    for ((ic, label, mime) in listOf(
+                        Triple(G.IMAGE, "Fotoğraf", "image/*"), Triple(G.VIDEO, "Video", "video/*"),
+                        Triple(G.MUSIC, "Müzik / ses", "audio/*"), Triple(G.DOC, "Belge / diğer dosya", "*/*"),
                     )) {
-                        Text(
-                            label, fontSize = 17.sp,
-                            modifier = Modifier.fillMaxWidth().clickable { showAttach = false; picker.launch(mime) }.padding(vertical = 12.dp),
-                        )
+                        Row(
+                            Modifier.fillMaxWidth().clickable { showAttach = false; picker.launch(mime) }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Ic(ic, 24.dp)
+                            Spacer(Modifier.width(14.dp))
+                            Text(label, fontSize = 17.sp)
+                        }
                     }
-                    Text("Dosya sınırı 25 MB · sesli mesaj için 🎤 düğmesi (en fazla 5 dk)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        Modifier.fillMaxWidth().clickable { showAttach = false; showGif = true }.padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("GIF", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.width(24.dp))
+                        Spacer(Modifier.width(14.dp))
+                        Text("GIF ara", fontSize = 17.sp)
+                    }
+                    Text("Dosya sınırı 25 MB · sesli mesaj için mikrofon düğmesi (en fazla 5 dk)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             confirmButton = {},
@@ -382,14 +400,21 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
             text = {
                 Column {
                     @Composable
-                    fun item(label: String, onClick: () -> Unit) {
-                        Text(label, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().clickable { menuFor = null; onClick() }.padding(vertical = 12.dp))
+                    fun item(ic: G, label: String, onClick: () -> Unit) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { menuFor = null; onClick() }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Ic(ic, 22.dp)
+                            Spacer(Modifier.width(14.dp))
+                            Text(label, fontSize = 17.sp)
+                        }
                     }
-                    if (m.id > 0) item("↩  Yanıtla") { editing = null; replyTo = m }
-                    if (m.text != null) item("📋  Kopyala") { clipboard.setText(AnnotatedString(m.text)); Repo.notice = "Kopyalandı." }
-                    if (mine && m.id > 0 && m.text != null) item("✏️  Düzenle") { replyTo = null; editing = m; input = m.text }
-                    if (m.id > 0) item(if (pinnedNow) "📌  Sabitlemeyi kaldır" else "📌  Sabitle") { Repo.pinMessage(chatId, if (pinnedNow) null else m.id) }
-                    if (mine && m.id > 0) item("🗑  Herkesten sil") { confirmDelete = m }
+                    if (m.id > 0) item(G.REPLY, "Yanıtla") { editing = null; replyTo = m }
+                    if (m.text != null) item(G.COPY, "Kopyala") { clipboard.setText(AnnotatedString(m.text)); Repo.notice = "Kopyalandı." }
+                    if (mine && m.id > 0 && m.text != null) item(G.EDIT, "Düzenle") { replyTo = null; editing = m; input = m.text }
+                    if (m.id > 0) item(G.PIN, if (pinnedNow) "Sabitlemeyi kaldır" else "Sabitle") { Repo.pinMessage(chatId, if (pinnedNow) null else m.id) }
+                    if (mine && m.id > 0) item(G.TRASH, "Herkesten sil") { confirmDelete = m }
                 }
             },
             confirmButton = {},
@@ -410,6 +435,16 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MsgBubble(c: Chat, m: Msg, onFile: (FileInfo) -> Unit, onRetry: () -> Unit, onMenu: () -> Unit, onJump: (Int) -> Unit) {
+    val bg = if (m.senderId == Repo.me?.id) bubbleOut() else bubbleIn()
+    val fg = readableOn(bg)
+    MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(onSurface = fg, onSurfaceVariant = fg.copy(alpha = 0.65f))) {
+        MsgBubbleBody(c, m, bg, onFile, onRetry, onMenu, onJump)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MsgBubbleBody(c: Chat, m: Msg, bg: Color, onFile: (FileInfo) -> Unit, onRetry: () -> Unit, onMenu: () -> Unit, onJump: (Int) -> Unit) {
     val mine = m.senderId == Repo.me?.id
     val file = m.file
     Row(
@@ -417,7 +452,7 @@ private fun MsgBubble(c: Chat, m: Msg, onFile: (FileInfo) -> Unit, onRetry: () -
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
     ) {
         Surface(
-            color = if (mine) bubbleOut() else bubbleIn(),
+            color = bg,
             shape = RoundedCornerShape(12.dp, 12.dp, if (mine) 2.dp else 12.dp, if (mine) 12.dp else 2.dp),
             shadowElevation = 1.dp,
             modifier = Modifier.widthIn(max = 300.dp).combinedClickable(
@@ -439,22 +474,30 @@ private fun MsgBubble(c: Chat, m: Msg, onFile: (FileInfo) -> Unit, onRetry: () -
                         modifier = Modifier.padding(bottom = 4.dp).fillMaxWidth().combinedClickable(onClick = { onJump(re.id) }, onLongClick = onMenu),
                     ) {
                         Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                            Text("↩ " + re.who, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BrandOrange)
+                            Text(re.who, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BrandOrange)
                             Text(re.text, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
                 when {
-                    m.deleted -> Text("🚫 Bu mesaj silindi", fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-                    m.undecryptable -> Text("🔒 Bu mesaj çözülemedi", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                    m.deleted -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        Ic(G.BLOCK, 16.dp, MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.width(6.dp))
+                        Text("Bu mesaj silindi", fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                    }
+                    m.undecryptable -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        Ic(G.LOCK, 16.dp, MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.width(6.dp))
+                        Text("Bu mesaj çözülemedi", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                    }
+                    file != null && file.id.isNotEmpty() && file.mime.startsWith("image/") ->
+                        ImageBubble(c.id, file, onOpen = { onFile(file) }, onLong = onMenu)
                     file != null && file.dur > 0 -> Row(
                         Modifier.combinedClickable(enabled = file.id.isNotEmpty(), onClick = { onFile(file) }, onLongClick = onMenu).padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(if (Player.playingKey == file.id) "⏸" else "▶️", fontSize = 28.sp)
+                        Ic(if (Player.playingKey == file.id) G.PAUSE else G.PLAY, 30.dp)
                         Spacer(Modifier.width(8.dp))
                         Column {
-                            Text("🎤 Sesli mesaj", color = textColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Sesli mesaj", color = textColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text(
                                 Repo.fmtDur(file.dur) + if (file.id.isEmpty()) " · yükleniyor…" else "",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp,
@@ -465,13 +508,13 @@ private fun MsgBubble(c: Chat, m: Msg, onFile: (FileInfo) -> Unit, onRetry: () -
                         Modifier.combinedClickable(enabled = file.id.isNotEmpty(), onClick = { onFile(file) }, onLongClick = onMenu).padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
+                        Ic(
                             when {
-                                file.mime.startsWith("image/") -> "🖼"
-                                file.mime.startsWith("video/") -> "🎬"
-                                file.mime.startsWith("audio/") -> "🎵"
-                                else -> "📎"
-                            }, fontSize = 26.sp,
+                                file.mime.startsWith("image/") -> G.IMAGE
+                                file.mime.startsWith("video/") -> G.VIDEO
+                                file.mime.startsWith("audio/") -> G.MUSIC
+                                else -> G.DOC
+                            }, 28.dp,
                         )
                         Spacer(Modifier.width(8.dp))
                         Column {
@@ -487,7 +530,7 @@ private fun MsgBubble(c: Chat, m: Msg, onFile: (FileInfo) -> Unit, onRetry: () -
                 Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                     if (m.status == 2) {
                         Text(
-                            "⚠ Gönderilemedi" + if (m.text != null) " · tekrar dene" else "",
+                            "Gönderilemedi" + if (m.text != null) " · tekrar dene" else "",
                             color = MaterialTheme.colorScheme.error, fontSize = 11.sp,
                             modifier = Modifier.clickable(enabled = m.text != null) { onRetry() },
                         )
@@ -500,9 +543,9 @@ private fun MsgBubble(c: Chat, m: Msg, onFile: (FileInfo) -> Unit, onRetry: () -
                     if (mine) {
                         Spacer(Modifier.width(4.dp))
                         when {
-                            m.status == 0 -> Text("🕓", fontSize = 11.sp)
-                            m.status == 1 && Repo.readByAll(c, m) -> Text("✓✓", fontSize = 12.sp, color = Color(0xFF34B7F1), fontWeight = FontWeight.Bold)
-                            m.status == 1 -> Text("✓", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            m.status == 0 -> Ic(G.CLOCK, 13.dp, MaterialTheme.colorScheme.onSurfaceVariant)
+                            m.status == 1 && Repo.readByAll(c, m) -> Ic(G.CHECK2, 16.dp, Color(0xFF34B7F1))
+                            m.status == 1 -> Ic(G.CHECK, 15.dp, MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }

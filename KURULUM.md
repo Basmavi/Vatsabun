@@ -139,3 +139,8 @@ docker compose exec -T db pg_dump -U vatsabun vatsabun > yedek-$(date +%F).sql #
 | Derleme "killed" | Takas alanı eklemedin (Adım 3) |
 | Kod e-postası gelmiyor | Brevo gönderici onaylı mı? `docker compose logs app` içinde `[mail]`, spam klasörü |
 | "mail_failed" | `BREVO_API_KEY` / `MAIL_FROM` yanlış |
+
+## v1.2: GIF anahtarı (isteğe bağlı)
+GIF araması KLIPY servisini kullanır (Tenor'un API'si Haziran 2026'da kapandı). Anahtar almak için klipy.com adresinde ücretsiz hesap açıp API anahtarı üret.
+GitHub depo > Settings > Secrets and variables > Actions > **Secrets** > New repository secret: adı `KLIPY_KEY`, değeri anahtarın.
+Anahtar yoksa uygulama çalışır, yalnızca GIF seçici "anahtar eklenmemiş" der. Anahtarı sohbete yazma.

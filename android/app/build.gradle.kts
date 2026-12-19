@@ -14,13 +14,14 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.vatsabun.app"
+        applicationId = "com.vatsabun.chat"  // eski v1.0 ile yan yana kurulabilsin diye yeni paket adı
         minSdk = 26
         targetSdk = 34
         versionCode = prop("BUILD_NUMBER", "1").toInt()
-        versionName = "1.1"
+        versionName = "1.2"
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"${prop("SERVER_URL", "https://vatsabun.example.com")}\"")
         buildConfigField("int", "BUILD_NUMBER", prop("BUILD_NUMBER", "1"))
+        buildConfigField("String", "KLIPY_KEY", "\"${prop("KLIPY_KEY", "")}\"")
         buildConfigField("String", "GITHUB_REPO", "\"${prop("GITHUB_REPO", "")}\"")
         buildConfigField("String", "CONTACT_EMAIL", "\"${prop("CONTACT_EMAIL", "")}\"")
     }
@@ -65,5 +66,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("io.coil-kt:coil-compose:2.7.0")  // görsel/GIF gösterimi
+    implementation("io.coil-kt:coil-gif:2.7.0")
     implementation("com.github.luben:zstd-jni:1.5.6-4@aar")  // G5B zstd katmanı
 }

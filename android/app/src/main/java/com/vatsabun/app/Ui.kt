@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -40,7 +41,12 @@ import java.util.Locale
 val BrandGreen = Color(0xFF18B764)
 val BrandGreenDeep = Color(0xFF0E9A52)
 val BrandOrange = Color(0xFFFF8A00)
-val BrandBrush: Brush get() = Brush.horizontalGradient(listOf(BrandGreen, BrandOrange))
+val BrandBrush: Brush get() {
+    val a = Repo.accentColor
+    if (a == 0) return Brush.horizontalGradient(listOf(BrandGreen, BrandOrange))
+    val c = Color(a)
+    return Brush.horizontalGradient(listOf(c, Color(c.red * 0.7f, c.green * 0.7f, c.blue * 0.7f, 1f)))
+}
 
 val LocalDark = compositionLocalOf { false }
 
@@ -48,15 +54,16 @@ val LocalDark = compositionLocalOf { false }
 fun VatsabunTheme(content: @Composable () -> Unit) {
     val dark = when (Repo.themeMode) {
         1 -> false
-        2 -> true
+        2, 3 -> true
         else -> isSystemInDarkTheme()
     }
+    val black = Repo.themeMode == 3
     val scheme = if (dark) {
         darkColorScheme(
             primary = BrandGreen, onPrimary = Color.White,
             secondary = BrandOrange, onSecondary = Color.Black,
-            background = Color(0xFF0B141A), onBackground = Color(0xFFE9EDEF),
-            surface = Color(0xFF111B21), onSurface = Color(0xFFE9EDEF),
+            background = if (black) Color.Black else Color(0xFF0B141A), onBackground = Color(0xFFE9EDEF),
+            surface = if (black) Color.Black else Color(0xFF111B21), onSurface = Color(0xFFE9EDEF),
             surfaceVariant = Color(0xFF202C33), onSurfaceVariant = Color(0xFF9FB0B8),
             primaryContainer = Color(0xFF005C4B), onPrimaryContainer = Color.White,
             error = Color(0xFFFF6B6B),
@@ -78,13 +85,19 @@ fun VatsabunTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun bubbleOut(): Color = if (LocalDark.current) Color(0xFF005C4B) else Color(0xFFD9FDD3)
+fun bubbleOut(): Color = if (Repo.outColor != 0) Color(Repo.outColor) else if (LocalDark.current) Color(0xFF005C4B) else Color(0xFFD9FDD3)
 
 @Composable
-fun bubbleIn(): Color = if (LocalDark.current) Color(0xFF202C33) else Color.White
+fun bubbleIn(): Color = if (Repo.inColor != 0) Color(Repo.inColor) else if (LocalDark.current) Color(0xFF202C33) else Color.White
 
 @Composable
-fun chatBackground(): Color = if (LocalDark.current) Color(0xFF0B141A) else Color(0xFFEFE7DC)
+fun chatBackground(): Color =
+    if (Repo.bgColor != 0) Color(Repo.bgColor)
+    else if (Repo.themeMode == 3) Color.Black
+    else if (LocalDark.current) Color(0xFF0B141A) else Color(0xFFEFE7DC)
+
+/** Verilen zemin üzerinde okunur yazı rengi. */
+fun readableOn(bg: Color): Color = if (bg.luminance() > 0.5f) Color(0xFF111B21) else Color.White
 
 /** Üstte yeşil->turuncu geçişli, durum çubuğu boşluğu bırakan başlık alanı. */
 @Composable
@@ -113,11 +126,12 @@ fun Avatar(name: String, size: Dp = 48.dp, group: Boolean = false) {
             .background(avatarPalette[idx]),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            if (group) "👥" else initial,
+        if (group) Ic(G.GROUP, (size.value * 0.5f).dp, Color.White)
+        else Text(
+            initial,
             color = Color.White,
             fontWeight = FontWeight.Bold,
-            fontSize = (size.value * (if (group) 0.42f else 0.44f)).sp,
+            fontSize = (size.value * 0.44f).sp,
         )
     }
 }

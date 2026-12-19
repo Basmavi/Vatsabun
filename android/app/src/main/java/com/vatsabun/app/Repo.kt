@@ -54,6 +54,18 @@ object Repo {
     var themeMode by mutableIntStateOf(0)
         private set
     var backgroundOn by mutableStateOf(true)
+
+    // Özel renkler (0 = varsayılan)
+    var accentColor by mutableIntStateOf(0)
+    var outColor by mutableIntStateOf(0)
+    var inColor by mutableIntStateOf(0)
+    var bgColor by mutableIntStateOf(0)
+
+    fun setColor(slot: String, argb: Int) {
+        Store.setColor(slot, argb)
+        when (slot) { "accent" -> accentColor = argb; "out" -> outColor = argb; "in" -> inColor = argb; "bg" -> bgColor = argb }
+    }
+    fun resetColors() { for (k in listOf("accent", "out", "in", "bg")) setColor(k, 0) }
         private set
 
     var appForeground = false
@@ -80,6 +92,7 @@ object Repo {
         Api.baseUrl = Store.serverUrl
         themeMode = Store.theme
         backgroundOn = Store.background
+        accentColor = Store.color("accent"); outColor = Store.color("out"); inColor = Store.color("in"); bgColor = Store.color("bg")
         val s = Store.loadSecret() ?: return
         try {
             val j = JSONObject(s)
@@ -490,8 +503,8 @@ object Repo {
         }
         val file = m.file
         val body = when {
-            m.deleted -> "🚫 Bu mesaj silindi"
-            m.undecryptable -> "🔒 Şifreli mesaj"
+            m.deleted -> "Bu mesaj silindi"
+            m.undecryptable -> "Şifreli mesaj"
             file != null -> fileLabel(file)
             else -> m.text ?: ""
         }
@@ -503,11 +516,11 @@ object Repo {
     }
 
     fun fileLabel(f: FileInfo): String = when {
-        f.dur > 0 -> "🎤 Sesli mesaj (" + fmtDur(f.dur) + ")"
-        f.mime.startsWith("image/") -> "🖼 Fotoğraf"
-        f.mime.startsWith("video/") -> "🎬 Video"
-        f.mime.startsWith("audio/") -> "🎵 " + f.name
-        else -> "📎 " + f.name
+        f.dur > 0 -> "Sesli mesaj (" + fmtDur(f.dur) + ")"
+        f.mime.startsWith("image/") -> "Fotoğraf"
+        f.mime.startsWith("video/") -> "Video"
+        f.mime.startsWith("audio/") -> "Ses: " + f.name
+        else -> "Dosya: " + f.name
     }
 
     fun fmtDur(s: Int): String = "%d:%02d".format(s / 60, s % 60)
@@ -920,7 +933,7 @@ object Repo {
             if (!mine && !appForeground) {
                 val file = m.file
                 val body = when {
-                    m.undecryptable -> "🔒 Yeni şifreli mesaj"
+                    m.undecryptable -> "Yeni şifreli mesaj"
                     file != null -> fileLabel(file)
                     else -> m.text ?: ""
                 }
