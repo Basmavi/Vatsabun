@@ -41,7 +41,7 @@ import androidx.compose.ui.unit.sp
 
 /** Ana ekran: alt sekmeler (Sohbetler · Gruplar · Bilgiler), üstte yeşil→turuncu başlık. */
 @Composable
-fun HomeScreen(onOpenChat: (String) -> Unit, onNewChat: () -> Unit, onNewGroup: () -> Unit) {
+fun HomeScreen(onOpenChat: (String) -> Unit, onNewChat: () -> Unit, onNewGroup: () -> Unit, onOpenAi: () -> Unit = {}) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
 
     Scaffold(
@@ -127,7 +127,10 @@ fun HomeScreen(onOpenChat: (String) -> Unit, onNewChat: () -> Unit, onNewGroup: 
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (tab) {
-                    0 -> ChatList(groupsOnly = false, onOpenChat = onOpenChat)
+                    0 -> Column(Modifier.fillMaxSize()) {
+                        AiRow(onOpenAi)
+                        Box(Modifier.weight(1f)) { ChatList(groupsOnly = false, onOpenChat = onOpenChat) }
+                    }
                     1 -> StatusTab()
                     2 -> CommunitiesTab(onOpenChat)
                     3 -> ChatList(groupsOnly = true, onOpenChat = onOpenChat)

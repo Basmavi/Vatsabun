@@ -125,6 +125,7 @@ private fun SignedInRoot() {
             onOpenChat = { stack = stack + Screen.ChatView(it) },
             onNewChat = { stack = stack + Screen.NewChat },
             onNewGroup = { stack = stack + Screen.NewGroup },
+            onOpenAi = { stack = stack + Screen.Ai },
         )
         is Screen.ChatView -> ChatScreen(
             s.id,
@@ -141,6 +142,7 @@ private fun SignedInRoot() {
             onOpened = { id -> stack = stack.dropLast(1) + Screen.ChatView(id) },
             onNewGroup = { stack = stack.dropLast(1) + Screen.NewGroup },
         )
+        is Screen.Ai -> AiScreen(onBack = { stack = stack.dropLast(1) })
         is Screen.NewGroup -> NewGroupScreen(
             onBack = { stack = stack.dropLast(1) },
             onCreated = { id -> stack = stack.dropLast(1) + Screen.ChatView(id) },

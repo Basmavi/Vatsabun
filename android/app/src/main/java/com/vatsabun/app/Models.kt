@@ -89,4 +89,5 @@ sealed interface Screen {
     data class ChatDetails(val id: String) : Screen
     data object NewChat : Screen
     data object NewGroup : Screen
+    data object Ai : Screen
 }

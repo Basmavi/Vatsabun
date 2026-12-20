@@ -671,3 +671,17 @@ test('tepkiler, ban ve toplu duyuru', async () => {
   assert.equal((await api('POST', '/api/admin/ban', { token: off.token, body: { userId: b.user.id, banned: false } })).status, 200);
   assert.equal((await api('GET', '/api/chats', { token: b.token })).status, 200);
 });
+
+test('yapay zeka: durum ve sohbet (mock)', async () => {
+  const u = await signup('ai-a@example.com', 'parolaA123', 'Ai A', null);
+  delete process.env.GEMINI_API_KEY; delete process.env.GROQ_API_KEY; delete process.env.AI_MODE;
+  assert.equal((await api('GET', '/api/ai/status', { token: u.token })).json.available, false);
+  assert.equal((await api('POST', '/api/ai/chat', { token: u.token, body: { messages: [{ role: 'user', text: 'selam' }] } })).status, 503);
+  process.env.AI_MODE = 'mock';
+  assert.equal((await api('GET', '/api/ai/status', { token: u.token })).json.available, true);
+  const r = await api('POST', '/api/ai/chat', { token: u.token, body: { messages: [{ role: 'user', text: 'selam' }] } });
+  assert.equal(r.json.reply, 'mock: selam');
+  assert.equal((await api('POST', '/api/ai/chat', { token: u.token, body: { messages: [] } })).status, 400);
+  assert.equal((await api('POST', '/api/ai/chat', { body: { messages: [] } })).status, 401);
+  delete process.env.AI_MODE;
+});

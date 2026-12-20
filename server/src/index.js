@@ -693,6 +693,8 @@ Object.assign(extras, require('./extras').mount({
   bannedIds, officialId,
 }));
 
+require('./ai').mount({ app, requireAuth, ah, rateLimit });
+
 // ----- hata yönetimi -----
 app.use((req, res) => res.status(404).json({ error: 'not_found' }));
 // eslint-disable-next-line no-unused-vars

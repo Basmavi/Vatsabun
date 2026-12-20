@@ -166,3 +166,7 @@ Anahtar yoksa uygulama çalışır, yalnızca GIF seçici "anahtar eklenmemiş" 
 ## Resmi hesap, tepkiler, duyuru (v2.2)
 - `OFFICIAL_EMAILS` (varsayılan vatsabun.org@gmail.com): ban, her grupta otomatik yönetici, herkese duyuru. Mesajları OKUYAMAZ.
 - Tepkiler (`PUT /api/chats/:id/messages/:mid/reaction`) ve duyurular sunucuda düz metindir (E2E değil).
+
+## Vatsabun AI (v2.3)
+Render ortam değişkenleri: `GEMINI_API_KEY` (asıl), `GROQ_API_KEY` (yedek, isteğe bağlı), `GEMINI_MODEL`, `GROQ_MODEL` (isteğe bağlı).
+Anahtarlar sadece sunucuda durur. Sohbet sunucuda saklanmaz; metin Google/Groq'a gider (E2E değil).
