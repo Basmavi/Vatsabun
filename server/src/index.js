@@ -42,10 +42,12 @@ const cleanText = (s, max) => (typeof s === 'string' ? s.trim().slice(0, max) : 
 
 // ---------- basit hız sınırı ----------
 const buckets = new Map();
-function rateLimit(name, max, windowMs) {
+function rateLimit(name, max0, windowMs) {
   return (req, res, next) => {
     if (process.env.RATE_LIMIT_DISABLED === '1') return next();
-    const key = `${name}:${req.ip || '?'}`;
+    // Girişli kullanıcıda kullanıcıya göre say; girişsizde IP ortak olabilir (mobil operatör), limit 5 kat gevşek.
+    const key = req.uid ? `${name}:u:${req.uid}` : `${name}:${req.ip || '?'}`;
+    const max = req.uid ? max0 : max0 * 5;
     const t = now();
     let b = buckets.get(key);
     if (!b || b.reset < t) { b = { n: 0, reset: t + windowMs }; buckets.set(key, b); }

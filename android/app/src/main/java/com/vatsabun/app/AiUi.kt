@@ -139,6 +139,8 @@ fun AiScreen(onBack: () -> Unit) {
     val listState = rememberLazyListState()
     var input by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { AiChat.checkAvailable() }
+    // Ekrandan çıkınca sohbet silinir, bir sonrakinde temiz başlar
+    androidx.compose.runtime.DisposableEffect(Unit) { AiChat.msgs.clear(); onDispose { AiChat.msgs.clear(); AiChat.busy = false } }
     LaunchedEffect(AiChat.msgs.size) { if (AiChat.msgs.isNotEmpty()) listState.animateScrollToItem(AiChat.msgs.size - 1) }
     Column(Modifier.fillMaxSize().background(chatBackground()).navigationBarsPadding().imePadding()) {
         GradientBar {
@@ -157,7 +159,7 @@ fun AiScreen(onBack: () -> Unit) {
             }
         }
         Text(
-            "Yazdıkların yapay zeka sağlayıcısına (Google) gönderilir, uçtan uca şifreli değildir. Özel bilgi yazma. Sohbet sadece bu cihazda durur.",
+            "Yazdıkların yapay zeka sağlayıcısına (Google) gönderilir, uçtan uca şifreli değildir. Özel bilgi yazma. Çıkınca sohbet silinir.",
             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
         )
         if (AiChat.available == false) {
