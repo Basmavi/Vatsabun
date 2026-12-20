@@ -57,6 +57,8 @@ object AiChat {
     data class M(val role: String, val text: String)
     val msgs = mutableStateListOf<M>()
     var busy by mutableStateOf(false)
+    var mode by mutableStateOf("fast")
+    private fun modelFor(m: String) = when (m) { "ultra" -> "gemini-3.1-flash-lite"; "quality" -> "gemini-3.8-flash"; else -> "gemini-3.5-flash-lite" }
     var available by mutableStateOf<Boolean?>(null)
 
     private val direct: Boolean get() = BuildConfig.GEMINI_KEY.isNotBlank()
@@ -71,7 +73,7 @@ object AiChat {
         val body = JSONObject().put("contents", contents).put("systemInstruction",
             JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "Sen Vatsabun uygulamasının yapay zeka asistanısın. Kısa, net ve kullanıcının dilinde yanıt ver."))))
         val req = okhttp3.Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent")
+            .url("https://generativelanguage.googleapis.com/v1beta/models/" + modelFor(mode) + ":generateContent")
             .header("x-goog-api-key", BuildConfig.GEMINI_KEY.trim())
             .post(body.toString().toRequestBody("application/json".toMediaType())).build()
         okhttp3.OkHttpClient().newCall(req).execute().use { r ->
@@ -99,7 +101,7 @@ object AiChat {
             if (direct) {
                 msgs.add(M("assistant", withContext(Dispatchers.IO) { askDirect(arr) }))
             } else {
-                val r = withContext(Dispatchers.IO) { Api.request("POST", "/api/ai/chat", JSONObject().put("messages", arr)) }
+                val r = withContext(Dispatchers.IO) { Api.request("POST", "/api/ai/chat", JSONObject().put("messages", arr).put("mode", mode)) }
                 msgs.add(M("assistant", JSONObject(r.text).getString("reply")))
             }
         } catch (e: Exception) {
@@ -144,6 +146,14 @@ fun AiScreen(onBack: () -> Unit) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri", tint = Color.White) }
                 Text("Vatsabun AI", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 TextButtonWhite("Temizle") { AiChat.msgs.clear() }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((k, label) in listOf("ultra" to "Çok hızlı", "fast" to "Hızlı", "quality" to "Kaliteli")) {
+                androidx.compose.material3.FilterChip(
+                    selected = AiChat.mode == k, onClick = { AiChat.mode = k },
+                    label = { Text(label) }, modifier = Modifier.weight(1f),
+                )
             }
         }
         Text(

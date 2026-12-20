@@ -4,7 +4,17 @@
 // Sohbet sunucuda SAKLANMAZ; ama yazdığın metin Google/Groq'a gider (uçtan uca şifreli değildir).
 
 const SYSTEM = 'Sen Vatsabun uygulamasının yapay zeka asistanısın. Kısa, net ve kullanıcının dilinde yanıt ver.';
-const GEMINI_MODELS = () => (process.env.GEMINI_MODEL ? [process.env.GEMINI_MODEL] : ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.0-flash']);
+// çok hızlı / hızlı / kaliteli
+const MODES = {
+  ultra: 'gemini-3.1-flash-lite',
+  fast: 'gemini-3.5-flash-lite',
+  quality: 'gemini-3.8-flash',
+};
+const GEMINI_MODELS = (mode) => {
+  if (process.env.GEMINI_MODEL) return [process.env.GEMINI_MODEL];
+  const first = MODES[mode] || MODES.fast;
+  return [first, ...Object.values(MODES).filter((m) => m !== first)];
+};
 const GROQ_MODEL = () => process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
 
 const available = () => process.env.AI_MODE === 'mock' || !!(process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY);
@@ -39,9 +49,9 @@ async function geminiModel(model, msgs) {
   return out;
 }
 
-async function gemini(msgs) {
+async function gemini(msgs, mode) {
   const errs = [];
-  for (const m of GEMINI_MODELS()) {
+  for (const m of GEMINI_MODELS(mode)) {
     try { return await geminiModel(m, msgs); } catch (e) { errs.push(e.message); if (/gemini_(401|403|429)/.test(e.message)) break; }
   }
   throw new Error(errs.join(' | '));
@@ -73,12 +83,13 @@ function mount({ app, requireAuth, ah, rateLimit }) {
       .map((m) => ({ role: m.role, text: m.text.slice(0, 4000) }));
     if (!msgs.length || msgs[msgs.length - 1].role !== 'user') return res.status(400).json({ error: 'invalid_messages' });
     if (process.env.AI_MODE === 'mock') return res.json({ reply: 'mock: ' + msgs[msgs.length - 1].text, provider: 'mock' });
+    const mode = String((req.body || {}).mode || 'fast');
     const tries = [];
     if (process.env.GEMINI_API_KEY) tries.push(['gemini', gemini]);
     if (process.env.GROQ_API_KEY) tries.push(['groq', groq]);
     const errs = [];
     for (const [name, fn] of tries) {
-      try { return res.json({ reply: await fn(msgs), provider: name }); } catch (e) { console.error('[ai]', name, e.message); errs.push(e.message); }
+      try { return res.json({ reply: await fn(msgs, mode), provider: name }); } catch (e) { console.error('[ai]', name, e.message); errs.push(e.message); }
     }
     res.status(502).json({ error: 'ai_failed', detail: errs.join(' | ').slice(0, 400) });
   }));
