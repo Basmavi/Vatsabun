@@ -17,8 +17,9 @@ android {
         applicationId = "com.vatsabun.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = prop("BUILD_NUMBER", "1").toInt()
-        versionName = "2.3"
+        // Zamana bağlı: workflow sayacı sıfırlansa bile sürüm kodu hep artar (aksi halde "paket geçersiz" / düşürme hatası olur)
+        versionCode = (System.currentTimeMillis() / 60000L).toInt()
+        versionName = "2.3.1"
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"${prop("SERVER_URL", "https://vatsabun.example.com")}\"")
         buildConfigField("int", "BUILD_NUMBER", prop("BUILD_NUMBER", "1"))
         buildConfigField("String", "KLIPY_KEY", "\"${prop("KLIPY_KEY", "")}\"")
