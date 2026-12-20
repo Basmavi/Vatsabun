@@ -86,38 +86,53 @@ object GifApi {
         return null
     }
 
+    private fun parse(body: String): List<GifItem> {
+        val j = JSONObject(body)
+        val arr = j.optJSONObject("data")?.optJSONArray("data") ?: j.optJSONArray("data") ?: JSONArray()
+        val items = ArrayList<GifItem>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val file = o.optJSONObject("file") ?: o.optJSONObject("files")
+            val preview = gifUrl(file, "sm", "xs", "md", "hd")
+            val full = gifUrl(file, "md", "sm", "hd", "xs")
+            if (preview != null && full != null) {
+                items.add(GifItem(preview, if (Store.dataSaver) (gifUrl(file, "sm", "xs", "md") ?: full) else full))
+                continue
+            }
+            val urls = ArrayList<Pair<String, String>>()
+            collect(o, "", urls)
+            val g = urls.firstOrNull { it.second.contains(".gif") }?.second ?: continue
+            items.add(GifItem(g, g))
+        }
+        return items
+    }
+
     suspend fun search(q: String): List<GifItem> = withContext(Dispatchers.IO) {
         val key = Uri.encode(BuildConfig.KLIPY_KEY.trim())
-        val base = "https://api.klipy.com/api/v1/$key/gifs/"
-        val url = (if (q.isBlank()) base + "trending?" else base + "search?q=" + Uri.encode(q) + "&") +
-            "page=1&per_page=24&customer_id=vatsabun&content_filter=medium"
-        client.newCall(Request.Builder().url(url).build()).execute().use { r ->
-            if (!r.isSuccessful) {
-                throw IllegalStateException(
-                    if (r.code == 401 || r.code == 403 || r.code == 404) "GIF anahtarı kabul edilmedi (${r.code}). KLIPY_KEY'i kontrol et."
-                    else "GIF servisi yanıt vermedi (${r.code}).",
-                )
-            }
-            val j = JSONObject(r.body?.string() ?: "{}")
-            val arr = j.optJSONObject("data")?.optJSONArray("data") ?: j.optJSONArray("data") ?: JSONArray()
-            val items = ArrayList<GifItem>()
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val file = o.optJSONObject("file") ?: o.optJSONObject("files")
-                val preview = gifUrl(file, "sm", "xs", "md", "hd")
-                val full = gifUrl(file, "md", "sm", "hd", "xs")
-                if (preview != null && full != null) {
-                    items.add(GifItem(preview, if (Store.dataSaver) (gifUrl(file, "sm", "xs", "md") ?: full) else full))
-                    continue
+        var lastErr = ""
+        // belgelerde iki alan adı geçiyor; sırayla dener
+        for (host in listOf("api.klipy.com", "api.klipy.co")) {
+            val base = "https://$host/api/v1/$key/gifs/"
+            val url = (if (q.isBlank()) base + "trending?" else base + "search?q=" + Uri.encode(q) + "&") +
+                "page=1&per_page=24&customer_id=vatsabun"
+            try {
+                client.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                    val body = r.body?.string() ?: ""
+                    if (!r.isSuccessful) {
+                        lastErr = "GIF servisi hata verdi (${r.code}) $host: " + body.take(120).replace("\n", " ")
+                    } else {
+                        val items = try { parse(body) } catch (e: Exception) { lastErr = "Yanıt okunamadı ($host): " + body.take(120); null }
+                        if (items != null) {
+                            if (items.isEmpty() && body.isNotBlank()) lastErr = "Sonuç boş ($host). Yanıt: " + body.take(160)
+                            else return@withContext items
+                        }
+                    }
                 }
-                // yedek: yapıdan bağımsız, bulunan ilk gif adresi
-                val urls = ArrayList<Pair<String, String>>()
-                collect(o, "", urls)
-                val g = urls.firstOrNull { it.second.contains(".gif") }?.second ?: continue
-                items.add(GifItem(g, g))
+            } catch (e: Exception) {
+                lastErr = "Bağlanılamadı ($host): ${e.javaClass.simpleName} ${e.message ?: ""}"
             }
-            items
         }
+        throw IllegalStateException(lastErr.ifEmpty { "GIF yüklenemedi." })
     }
 
     /** GIF'i indirip önbelleğe yazar; Repo.sendFile ile şifreli dosya olarak gönderilir. */
