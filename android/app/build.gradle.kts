@@ -22,6 +22,7 @@ android {
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"${prop("SERVER_URL", "https://vatsabun.example.com")}\"")
         buildConfigField("int", "BUILD_NUMBER", prop("BUILD_NUMBER", "1"))
         buildConfigField("String", "KLIPY_KEY", "\"${prop("KLIPY_KEY", "")}\"")
+        buildConfigField("String", "GEMINI_KEY", "\"${prop("GEMINI_KEY", "")}\"")
         buildConfigField("String", "GITHUB_REPO", "\"${prop("GITHUB_REPO", "")}\"")
         buildConfigField("String", "CONTACT_EMAIL", "\"${prop("CONTACT_EMAIL", "")}\"")
     }

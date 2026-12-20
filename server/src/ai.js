@@ -4,7 +4,7 @@
 // Sohbet sunucuda SAKLANMAZ; ama yazdığın metin Google/Groq'a gider (uçtan uca şifreli değildir).
 
 const SYSTEM = 'Sen Vatsabun uygulamasının yapay zeka asistanısın. Kısa, net ve kullanıcının dilinde yanıt ver.';
-const GEMINI_MODEL = () => process.env.GEMINI_MODEL || 'gemini-flash-latest';
+const GEMINI_MODELS = () => (process.env.GEMINI_MODEL ? [process.env.GEMINI_MODEL] : ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.0-flash']);
 const GROQ_MODEL = () => process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
 
 const available = () => process.env.AI_MODE === 'mock' || !!(process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY);
@@ -15,9 +15,9 @@ async function timeoutFetch(url, opt) {
   try { return await fetch(url, { ...opt, signal: ctl.signal }); } finally { clearTimeout(t); }
 }
 
-async function gemini(msgs) {
+async function geminiModel(model, msgs) {
   const r = await timeoutFetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL()}:generateContent`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
     {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
@@ -27,12 +27,24 @@ async function gemini(msgs) {
       }),
     },
   );
-  if (!r.ok) throw new Error('gemini_' + r.status);
+  if (!r.ok) {
+    let m = '';
+    try { m = ((await r.json()).error || {}).message || ''; } catch (_) { /* boş */ }
+    throw new Error(`gemini_${r.status} (${model}): ${m}`.slice(0, 300));
+  }
   const j = await r.json();
   const t = (((j.candidates || [])[0] || {}).content || {}).parts;
   const out = (t || []).map((p) => p.text || '').join('').trim();
   if (!out) throw new Error('gemini_empty');
   return out;
+}
+
+async function gemini(msgs) {
+  const errs = [];
+  for (const m of GEMINI_MODELS()) {
+    try { return await geminiModel(m, msgs); } catch (e) { errs.push(e.message); if (/gemini_(401|403|429)/.test(e.message)) break; }
+  }
+  throw new Error(errs.join(' | '));
 }
 
 async function groq(msgs) {
@@ -64,10 +76,11 @@ function mount({ app, requireAuth, ah, rateLimit }) {
     const tries = [];
     if (process.env.GEMINI_API_KEY) tries.push(['gemini', gemini]);
     if (process.env.GROQ_API_KEY) tries.push(['groq', groq]);
+    const errs = [];
     for (const [name, fn] of tries) {
-      try { return res.json({ reply: await fn(msgs), provider: name }); } catch (e) { console.error('[ai]', name, e.message); }
+      try { return res.json({ reply: await fn(msgs), provider: name }); } catch (e) { console.error('[ai]', name, e.message); errs.push(e.message); }
     }
-    res.status(502).json({ error: 'ai_failed' });
+    res.status(502).json({ error: 'ai_failed', detail: errs.join(' | ').slice(0, 400) });
   }));
 }
 module.exports = { mount };

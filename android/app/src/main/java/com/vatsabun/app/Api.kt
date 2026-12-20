@@ -9,7 +9,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class ApiException(val status: Int, val code: String) : Exception(code)
+class ApiException(val status: Int, val code: String, val detail: String = "") : Exception(code)
 
 object Api {
     var baseUrl: String = ""
@@ -47,12 +47,15 @@ object Api {
         client.newCall(b.build()).execute().use { r ->
             val data = r.body?.bytes() ?: ByteArray(0)
             if (!r.isSuccessful) {
+                var detail = ""
                 val code = try {
-                    JSONObject(String(data, Charsets.UTF_8)).optString("error", "http_${r.code}")
+                    val jo = JSONObject(String(data, Charsets.UTF_8))
+                    detail = jo.optString("detail", "")
+                    jo.optString("error", "http_${r.code}")
                 } catch (e: Exception) {
                     "http_${r.code}"
                 }
-                throw ApiException(r.code, code)
+                throw ApiException(r.code, code, detail)
             }
             return Result(r.code, data)
         }

@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -57,7 +59,31 @@ object AiChat {
     var busy by mutableStateOf(false)
     var available by mutableStateOf<Boolean?>(null)
 
+    private val direct: Boolean get() = BuildConfig.GEMINI_KEY.isNotBlank()
+
+    private fun askDirect(arr: JSONArray): String {
+        val contents = JSONArray()
+        for (i in 0 until arr.length()) {
+            val m = arr.getJSONObject(i)
+            contents.put(JSONObject().put("role", if (m.getString("role") == "assistant") "model" else "user")
+                .put("parts", JSONArray().put(JSONObject().put("text", m.getString("text")))))
+        }
+        val body = JSONObject().put("contents", contents).put("systemInstruction",
+            JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "Sen Vatsabun uygulamasının yapay zeka asistanısın. Kısa, net ve kullanıcının dilinde yanıt ver."))))
+        val req = okhttp3.Request.Builder()
+            .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent")
+            .header("x-goog-api-key", BuildConfig.GEMINI_KEY.trim())
+            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        okhttp3.OkHttpClient().newCall(req).execute().use { r ->
+            val t = r.body?.string() ?: ""
+            if (!r.isSuccessful) throw ApiException(r.code, "ai_failed", "gemini_" + r.code + ": " + (try { JSONObject(t).getJSONObject("error").optString("message") } catch (e: Exception) { "" }).take(200))
+            val parts = JSONObject(t).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+            return (0 until parts.length()).joinToString("") { parts.getJSONObject(it).optString("text") }.trim()
+        }
+    }
+
     suspend fun checkAvailable() {
+        if (direct) { available = true; return }
         available = try {
             val r = withContext(Dispatchers.IO) { Api.request("GET", "/api/ai/status") }
             JSONObject(r.text).optBoolean("available", false)
@@ -70,13 +96,17 @@ object AiChat {
         try {
             val arr = JSONArray()
             for (m in msgs.takeLast(20)) arr.put(JSONObject().put("role", m.role).put("text", m.text))
-            val r = withContext(Dispatchers.IO) { Api.request("POST", "/api/ai/chat", JSONObject().put("messages", arr)) }
-            msgs.add(M("assistant", JSONObject(r.text).getString("reply")))
+            if (direct) {
+                msgs.add(M("assistant", withContext(Dispatchers.IO) { askDirect(arr) }))
+            } else {
+                val r = withContext(Dispatchers.IO) { Api.request("POST", "/api/ai/chat", JSONObject().put("messages", arr)) }
+                msgs.add(M("assistant", JSONObject(r.text).getString("reply")))
+            }
         } catch (e: Exception) {
             val code = (e as? ApiException)?.code
             msgs.add(M("assistant", when (code) {
                 "ai_unavailable" -> "Yapay zeka henüz kurulmamış. Sunucuya GEMINI_API_KEY ekle."
-                "ai_failed" -> "Yapay zeka şu an yanıt vermedi (limit dolmuş olabilir). Biraz sonra dene."
+                "ai_failed" -> "Yapay zeka yanıt vermedi.\n" + ((e as? ApiException)?.detail ?: "")
                 else -> errorText(e)
             }))
         }
@@ -117,7 +147,7 @@ fun AiScreen(onBack: () -> Unit) {
             }
         }
         Text(
-            "Yazdıkların yapay zeka sağlayıcısına (Google/Groq) gönderilir, uçtan uca şifreli değildir. Özel bilgi yazma. Sohbet sadece bu cihazda durur.",
+            "Yazdıkların yapay zeka sağlayıcısına (Google) gönderilir, uçtan uca şifreli değildir. Özel bilgi yazma. Sohbet sadece bu cihazda durur.",
             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
         )
         if (AiChat.available == false) {
