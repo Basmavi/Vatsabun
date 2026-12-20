@@ -105,6 +105,7 @@ fun InfoTab() {
         }
 
         ProfileExtras()
+        AnnouncementsAndAdmin()
 
         SectionTitle("RENKLER")
         ColorRow("Üst bar ve vurgu", Repo.accentColor) { Repo.setColor("accent", it) }
@@ -359,4 +360,47 @@ private fun ColorRow(title: String, current: Int, onPick: (Int) -> Unit) {
             }
         }
     }
+}
+
+
+@Composable
+private fun AnnouncementsAndAdmin() {
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        Repo.loadBroadcasts()
+        if (Repo.me?.official == true) Repo.loadBanned()
+    }
+    if (Repo.broadcasts.isNotEmpty()) {
+        SectionTitle("VATSABUN DUYURULARI")
+        for (b in Repo.broadcasts.take(5)) {
+            Text(b.text, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        }
+    }
+    if (Repo.me?.official != true) return
+    SectionTitle("YÖNETİCİ PANELİ")
+    var text by remember { mutableStateOf("") }
+    var pickBan by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value = text, onValueChange = { text = it.take(1000) },
+        label = { Text("Tüm kullanıcılara duyuru") },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    )
+    Button(
+        onClick = { Repo.sendBroadcast(text.trim()); text = "" },
+        enabled = text.isNotBlank(),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+    ) { Text("Herkese gönder") }
+    TextButton(onClick = { pickBan = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Kullanıcı banla") }
+    for ((id, name) in Repo.bannedList) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Banlı: " + name, modifier = Modifier.weight(1f))
+            TextButton(onClick = { Repo.ban(id, false) }) { Text("Banı kaldır") }
+        }
+    }
+    if (pickBan) AlertDialog(
+        onDismissRequest = { pickBan = false },
+        title = { Text("Kimi banlayalım?") },
+        text = { UserSearch("Banla", emptySet()) { u -> pickBan = false; Repo.ban(u.id, true) } },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = { pickBan = false }) { Text("Kapat") } },
+    )
 }

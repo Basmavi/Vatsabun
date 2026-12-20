@@ -61,6 +61,8 @@ object Api {
 
 fun errorText(e: Throwable): String = when (e) {
     is ApiException -> when (e.code) {
+        "banned" -> "Hesabın banlandı."
+        "protected" -> "Bu hesap korumalı, kaldırılamaz."
         "invalid_email" -> "Geçerli bir e-posta adresi gir."
         "invalid_name" -> "Ad boş olamaz."
         "invalid_phone" -> "Telefon numarası geçersiz (boş bırakabilirsin)."

@@ -162,3 +162,7 @@ Anahtar yoksa uygulama çalışır, yalnızca GIF seçici "anahtar eklenmemiş" 
   SMS için Render ortam değişkenleri (Twilio hesabı gerekir, ücretlidir): `TWILIO_SID`, `TWILIO_TOKEN`, `TWILIO_FROM`. Tanımlı değilse yalnız e-posta kodu istenir.
 - Not: durumlar ve profil/grup fotoğrafları uçtan uca şifreli değildir (sunucuda düz saklanır); mesajlar ve sohbet dosyaları şifreli kalır.
 - Resmi hesap: `vatsabun.org@gmail.com` adresiyle (e-postası doğrulanmış) kayıt olan hesap rozet alır ve katıldığı her grupta yönetici olur; başkaları onu gruptan çıkaramaz (kendi çıkabilir). Adresleri Render'da `OFFICIAL_EMAILS` (virgülle) ile değiştirebilirsin.
+
+## Resmi hesap, tepkiler, duyuru (v2.2)
+- `OFFICIAL_EMAILS` (varsayılan vatsabun.org@gmail.com): ban, her grupta otomatik yönetici, herkese duyuru. Mesajları OKUYAMAZ.
+- Tepkiler (`PUT /api/chats/:id/messages/:mid/reaction`) ve duyurular sunucuda düz metindir (E2E değil).

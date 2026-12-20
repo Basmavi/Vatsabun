@@ -634,3 +634,40 @@ test('resmi hesap: rozet, gruplarda korumalı yönetici', async () => {
   assert.equal((await api('DELETE', `/api/chats/${g.json.chatId}/members/${off.user.id}`, { token: a.token })).json.error, 'protected');
   assert.equal((await api('DELETE', `/api/chats/${g.json.chatId}/members/me`, { token: off.token })).status, 200);
 });
+
+test('tepkiler, ban ve toplu duyuru', async () => {
+  const off = await signup('vatsabun.org@gmail.com', 'parolaO123', 'Vatsabun', null).catch(async () => {
+    const secret = await P.authSecret('vatsabun.org@gmail.com', 'parolaO123');
+    const r = await api('POST', '/api/auth/login', { body: { email: 'vatsabun.org@gmail.com', password: secret } });
+    return { token: r.json.token, user: r.json.user };
+  });
+  const a = await signup('rx-a@example.com', 'parolaA123', 'Rx A', null);
+  const b = await signup('rx-b@example.com', 'parolaB123', 'Rx B', null);
+  const { r, chatId } = await openDirect(a, b);
+  assert.equal(r.status, 201);
+  const cid = chatId || r.json.chatId;
+  const send = await api('POST', `/api/chats/${cid}/messages`, { token: a.token, body: { iv: 'AAAAAAAAAAAAAAAA', ct: 'AAAAAAAAAAAAAAAAAAAAAA==', clientId: 'rx1' } });
+  const mid = send.json.message.id;
+  assert.equal((await api('PUT', `/api/chats/${cid}/messages/${mid}/reaction`, { token: b.token, body: { emoji: 'x' } })).status, 400);
+  assert.equal((await api('PUT', `/api/chats/${cid}/messages/${mid}/reaction`, { token: b.token, body: { emoji: '\u2764\ufe0f' } })).status, 200);
+  assert.equal((await api('PUT', `/api/chats/${cid}/messages/${mid}/reaction`, { token: b.token, body: { emoji: '\ud83d\udc4d' } })).status, 200);
+  let list = (await api('GET', `/api/chats/${cid}/messages`, { token: a.token })).json.messages;
+  assert.deepEqual(list[0].reactions, [{ userId: b.user.id, emoji: '\ud83d\udc4d' }]);
+  await api('PUT', `/api/chats/${cid}/messages/${mid}/reaction`, { token: b.token, body: { emoji: null } });
+  list = (await api('GET', `/api/chats/${cid}/messages`, { token: a.token })).json.messages;
+  assert.deepEqual(list[0].reactions, []);
+
+  // yalnız resmi hesap banlayabilir / duyuru yapabilir
+  assert.equal((await api('POST', '/api/admin/ban', { token: a.token, body: { userId: b.user.id } })).status, 403);
+  assert.equal((await api('POST', '/api/admin/broadcast', { token: a.token, body: { text: 'x' } })).status, 403);
+  assert.equal((await api('POST', '/api/admin/ban', { token: off.token, body: { userId: off.user.id } })).status, 400);
+  const bc = await api('POST', '/api/admin/broadcast', { token: off.token, body: { text: 'Merhaba herkese' } });
+  assert.equal(bc.status, 201); assert.ok(bc.json.recipients >= 3);
+  assert.equal((await api('GET', '/api/broadcasts', { token: b.token })).json.broadcasts[0].text, 'Merhaba herkese');
+  assert.equal((await api('POST', '/api/admin/ban', { token: off.token, body: { userId: b.user.id } })).status, 200);
+  assert.equal((await api('GET', '/api/chats', { token: b.token })).status, 403);
+  const sb = await P.authSecret('rx-b@example.com', 'parolaB123');
+  assert.equal((await api('POST', '/api/auth/login', { body: { email: 'rx-b@example.com', password: sb } })).json.error, 'banned');
+  assert.equal((await api('POST', '/api/admin/ban', { token: off.token, body: { userId: b.user.id, banned: false } })).status, 200);
+  assert.equal((await api('GET', '/api/chats', { token: b.token })).status, 200);
+});

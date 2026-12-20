@@ -7,6 +7,7 @@ import android.os.Looper
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -360,7 +361,78 @@ object Repo {
     // =====================================================================
     // Sohbet listesi ve anahtarlar
     // =====================================================================
-    private fun parseRaw(j: JSONObject) = RawMsg(
+    val reactions = mutableStateMapOf<Int, List<Pair<String, String>>>()
+    data class Broadcast(val id: String, val text: String, val createdAt: Long)
+    val broadcasts = mutableStateListOf<Broadcast>()
+    val bannedList = mutableStateListOf<Pair<String, String>>()
+
+    private fun readReactions(id: Int, arr: JSONArray?) {
+        if (arr == null) return
+        val l = (0 until arr.length()).map { arr.getJSONObject(it) }.map { it.getString("userId") to it.getString("emoji") }
+        if (l.isEmpty()) reactions.remove(id) else reactions[id] = l
+    }
+
+    fun react(chatId: String, m: Msg, emoji: String?) {
+        scope.launch {
+            try {
+                val me = Repo.me?.id ?: return@launch
+                withContext(io) {
+                    Api.request("PUT", "/api/chats/$chatId/messages/${m.id}/reaction", JSONObject().put("emoji", emoji ?: JSONObject.NULL))
+                }
+                val rest = (reactions[m.id] ?: emptyList()).filter { it.first != me }
+                val now = if (emoji == null) rest else rest + (me to emoji)
+                if (now.isEmpty()) reactions.remove(m.id) else reactions[m.id] = now
+            } catch (e: Exception) { notice = errorText(e) }
+        }
+    }
+
+    fun loadBroadcasts() {
+        scope.launch {
+            try {
+                val r = withContext(io) { Api.request("GET", "/api/broadcasts") }
+                val a = JSONObject(r.text).getJSONArray("broadcasts")
+                broadcasts.clear()
+                for (i in 0 until a.length()) a.getJSONObject(i).let { broadcasts.add(Broadcast(it.getString("id"), it.getString("text"), it.optDouble("createdAt", 0.0).toLong())) }
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun sendBroadcast(text: String) {
+        scope.launch {
+            try {
+                val r = withContext(io) { Api.request("POST", "/api/admin/broadcast", JSONObject().put("text", text)) }
+                notice = "Duyuru gönderildi (" + JSONObject(r.text).optInt("recipients") + " kişi)."
+            } catch (e: Exception) { notice = errorText(e) }
+        }
+    }
+
+    fun loadBanned() {
+        scope.launch {
+            try {
+                val r = withContext(io) { Api.request("GET", "/api/admin/banned") }
+                val a = JSONObject(r.text).getJSONArray("users")
+                bannedList.clear()
+                for (i in 0 until a.length()) a.getJSONObject(i).let { bannedList.add(it.getString("id") to it.optString("name", "?")) }
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun ban(userId: String, banned: Boolean) {
+        scope.launch {
+            try {
+                withContext(io) { Api.request("POST", "/api/admin/ban", JSONObject().put("userId", userId).put("banned", banned)) }
+                notice = if (banned) "Kullanıcı banlandı." else "Ban kaldırıldı."
+                loadBanned()
+            } catch (e: Exception) { notice = errorText(e) }
+        }
+    }
+
+    private fun parseRaw(j: JSONObject): RawMsg {
+        if (j.has("reactions")) readReactions(j.getInt("id"), j.optJSONArray("reactions"))
+        return parseRaw0(j)
+    }
+
+    private fun parseRaw0(j: JSONObject) = RawMsg(
         id = j.getInt("id"),
         chatId = j.getString("chatId"),
         senderId = j.getString("senderId"),
@@ -547,6 +619,7 @@ object Repo {
 
     fun fileLabel(f: FileInfo): String = when {
         f.dur > 0 -> "Sesli mesaj (" + fmtDur(f.dur) + ")"
+        f.mime == "image/gif" -> "GIF"
         f.mime.startsWith("image/") -> "Fotoğraf"
         f.mime.startsWith("video/") -> "Video"
         f.mime.startsWith("audio/") -> "Ses: " + f.name
@@ -930,6 +1003,18 @@ object Repo {
             }
             "auth_error" -> logout("Oturum süresi doldu, tekrar giriş yap.")
             "message" -> onIncoming(parseRaw(j.getJSONObject("message")))
+            "reaction" -> {
+                val mid = j.optInt("messageId"); val uid = j.optString("userId")
+                val rest = (reactions[mid] ?: emptyList()).filter { it.first != uid }
+                val now = if (j.isNull("emoji")) rest else rest + (uid to j.optString("emoji"))
+                if (now.isEmpty()) reactions.remove(mid) else reactions[mid] = now
+            }
+            "broadcast" -> {
+                val t = j.optString("text")
+                broadcasts.add(0, Broadcast(j.optString("id"), t, j.optDouble("createdAt", 0.0).toLong()))
+                notice = "Vatsabun duyurusu: " + t
+            }
+            "banned" -> logout("Hesabın resmi hesap tarafından banlandı.")
             "message_edit", "message_delete" -> scope.launch {
                 val raw = parseRaw(j.getJSONObject("message"))
                 if (chatOf(raw.chatId) != null) applyServerMessage(j.getJSONObject("message"))

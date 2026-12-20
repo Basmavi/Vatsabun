@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -310,19 +311,41 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                 ) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gönder", tint = Color.White) }
             }
         } else Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
-            if (editing == null) TextButton(onClick = { showAttach = true }) { Ic(G.CLIP, 24.dp) }
-            OutlinedTextField(
-                value = input,
-                onValueChange = {
-                    input = it
-                    if (it.isNotEmpty()) Repo.sendTyping(chatId)
-                },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("Mesaj yaz") },
-                shape = RoundedCornerShape(24.dp),
-                maxLines = 4,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-            )
+            Surface(
+                modifier = Modifier.weight(1f), shape = RoundedCornerShape(26.dp),
+                color = if (androidx.compose.foundation.isSystemInDarkTheme()) Color(0xFF1F2C34) else Color(0xFFF0F2F5),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (editing == null) {
+                        Box(Modifier.padding(start = 6.dp).size(38.dp).clip(CircleShape).clickable { picker.launch("image/*") }, contentAlignment = Alignment.Center) { Ic(G.IMAGE, 22.dp) }
+                        Box(
+                            Modifier.size(38.dp).clip(CircleShape).clickable { showGif = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Surface(shape = RoundedCornerShape(5.dp), color = Color.Transparent, border = androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface)) {
+                                Text("GIF", fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp))
+                            }
+                        }
+                    }
+                    androidx.compose.material3.TextField(
+                        value = input,
+                        onValueChange = {
+                            input = it
+                            if (it.isNotEmpty()) Repo.sendTyping(chatId)
+                        },
+                        modifier = Modifier.weight(1f),
+                        placeholder = { Text("Mesaj") },
+                        maxLines = 4,
+                        colors = androidx.compose.material3.TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent,
+                        ),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    )
+                    if (editing == null) Box(Modifier.padding(end = 6.dp).size(38.dp).clip(CircleShape).clickable { showAttach = true }, contentAlignment = Alignment.Center) { Ic(G.CLIP, 22.dp) }
+                }
+            }
             Spacer(Modifier.width(6.dp))
             val hasText = input.isNotBlank()
             Box(
@@ -407,6 +430,20 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
             title = { Text("Mesaj") },
             text = {
                 Column {
+                    if (m.id > 0 && !m.deleted) {
+                        val mineE = Repo.reactions[m.id]?.firstOrNull { it.first == self?.id }?.second
+                        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            for (e in listOf("\u2764\uFE0F", "\uD83D\uDC4D", "\uD83D\uDE02", "\uD83D\uDE2E", "\uD83D\uDE22", "\uD83D\uDE4F")) {
+                                Text(
+                                    e, fontSize = 26.sp,
+                                    modifier = Modifier.clip(CircleShape)
+                                        .background(if (e == mineE) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f) else Color.Transparent)
+                                        .clickable { menuFor = null; Repo.react(chatId, m, if (e == mineE) null else e) }
+                                        .padding(5.dp),
+                                )
+                            }
+                        }
+                    }
                     @Composable
                     fun item(ic: G, label: String, onClick: () -> Unit) {
                         Row(
@@ -459,6 +496,7 @@ private fun MsgBubbleBody(c: Chat, m: Msg, bg: Color, onFile: (FileInfo) -> Unit
         Modifier.fillMaxWidth().padding(vertical = 2.dp),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
     ) {
+      Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
         Surface(
             color = bg,
             shape = RoundedCornerShape(12.dp, 12.dp, if (mine) 2.dp else 12.dp, if (mine) 12.dp else 2.dp),
@@ -558,6 +596,30 @@ private fun MsgBubbleBody(c: Chat, m: Msg, bg: Color, onFile: (FileInfo) -> Unit
                     }
                 }
             }
+        }
+        ReactionChip(m, onMenu)
+      }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ReactionChip(m: Msg, onMenu: () -> Unit) {
+    val rs = Repo.reactions[m.id] ?: return
+    if (rs.isEmpty() || m.deleted) return
+    val me = Repo.me?.id
+    val groups = rs.groupBy { it.second }
+    Surface(
+        shape = CircleShape, color = Color(0xFF2A2F32), shadowElevation = 2.dp,
+        modifier = Modifier.padding(horizontal = 8.dp).offset(y = (-6).dp)
+            .combinedClickable(onClick = {
+                val mineE = rs.firstOrNull { it.first == me }?.second
+                if (mineE != null) Repo.react(m.chatId, m, null) else onMenu()
+            }, onLongClick = onMenu),
+    ) {
+        Row(Modifier.padding(horizontal = 7.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            for ((e, l) in groups) Text(e, fontSize = 13.sp)
+            if (rs.size > 1) { Spacer(Modifier.width(3.dp)); Text(rs.size.toString(), fontSize = 12.sp, color = Color.White) }
         }
     }
 }

@@ -24,7 +24,7 @@ function imageMime(b) {
 const sha = (s) => crypto.createHash('sha512').update(s).digest('hex');
 
 function mount(c) {
-  const { app, requireAuth, ah, rateLimit, cleanText, pushTo, getMember, memberIds, now, isHex128, checkPassword, session, sockets } = c;
+  const { app, requireAuth, ah, rateLimit, cleanText, pushTo, getMember, memberIds, now, isHex128, checkPassword, session, sockets, bannedIds, officialId } = c;
   const raw = (limit) => express.raw({ type: () => true, limit });
 
   // ---------- görünürlük ----------
@@ -291,6 +291,46 @@ function mount(c) {
     await db.query('DELETE FROM login_challenges WHERE id=$1', [ch.id]);
     const u = (await db.query('SELECT * FROM users WHERE id=$1', [ch.user_id])).rows[0];
     res.json(await session(u));
+  }));
+
+  // ---------- resmi hesap: ban ve toplu duyuru ----------
+  // Not: mesajlar uçtan uca şifreli olduğundan duyuru, sunucu üzerinden herkese giden sistem duyurusudur (şifreli sohbet değildir).
+  const requireOfficial = ah(async (req, res, next) => {
+    if (!(await officialId(req.uid))) return res.status(403).json({ error: 'forbidden' });
+    next();
+  });
+  app.post('/api/admin/ban', requireAuth, requireOfficial, ah(async (req, res) => {
+    const b = req.body || {};
+    if (typeof b.userId !== 'string' || b.userId === req.uid) return res.status(400).json({ error: 'invalid_value' });
+    const u = (await db.query('SELECT id FROM users WHERE id=$1', [b.userId])).rows[0];
+    if (!u) return res.status(404).json({ error: 'not_found' });
+    if (await officialId(b.userId)) return res.status(403).json({ error: 'protected' });
+    const ban = b.banned !== false;
+    await db.query('UPDATE users SET banned=$2 WHERE id=$1', [b.userId, ban]);
+    if (ban) {
+      bannedIds.add(b.userId);
+      const set = sockets.get(b.userId);
+      if (set) for (const w of [...set]) { try { w.send('{"type":"banned"}'); w.close(4004, 'banned'); } catch (_) { /* yoksay */ } }
+    } else bannedIds.delete(b.userId);
+    res.json({ ok: true, banned: ban });
+  }));
+  app.get('/api/admin/banned', requireAuth, requireOfficial, ah(async (req, res) => {
+    const r = (await db.query('SELECT id, name, email FROM users WHERE banned ORDER BY name')).rows;
+    res.json({ users: r });
+  }));
+  app.post('/api/admin/broadcast', requireAuth, requireOfficial, rateLimit('broadcast', 20, 60 * 60 * 1000), ah(async (req, res) => {
+    const text = cleanText((req.body || {}).text, 1000);
+    if (!text) return res.status(400).json({ error: 'invalid_text' });
+    const id = crypto.randomUUID();
+    const t = now();
+    await db.query('INSERT INTO broadcasts(id,sender_id,text,created_at) VALUES ($1,$2,$3,$4)', [id, req.uid, text, t]);
+    pushTo([...sockets.keys()], { type: 'broadcast', id, text, createdAt: t });
+    const n = (await db.query('SELECT COUNT(*)::int AS n FROM users WHERE verified AND NOT banned')).rows[0].n;
+    res.status(201).json({ id, recipients: n });
+  }));
+  app.get('/api/broadcasts', requireAuth, ah(async (req, res) => {
+    const r = (await db.query('SELECT id, text, created_at FROM broadcasts ORDER BY created_at DESC LIMIT 30')).rows;
+    res.json({ broadcasts: r.map((x) => ({ id: x.id, text: x.text, createdAt: x.created_at })) });
   }));
 
   // ---------- topluluklar ----------

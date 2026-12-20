@@ -113,10 +113,12 @@ async function issueCode(email, phone) {
 
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
+const bannedIds = new Set(); // resmi hesap tarafından banlananlar (başlangıçta veritabanından yüklenir)
 function requireAuth(req, res, next) {
   const h = req.headers.authorization || '';
   const p = verify(h.startsWith('Bearer ') ? h.slice(7) : '');
   if (!p || p.typ !== 'access') return res.status(401).json({ error: 'unauthorized' });
+  if (bannedIds.has(p.uid)) return res.status(403).json({ error: 'banned' });
   req.uid = p.uid;
   next();
 }
@@ -226,6 +228,7 @@ app.post('/api/auth/login', rateLimit('login', 40, 15 * 60 * 1000), ah(async (re
     }
     return res.status(403).json({ error: 'not_verified' });
   }
+  if (u.banned) return res.status(403).json({ error: 'banned' });
   if (u.two_factor) {
     try { return res.status(202).json(await extras.startChallenge(u)); } catch (e) {
       console.error('[mail]', e.message);
@@ -543,7 +546,12 @@ app.get('/api/chats/:id/messages', requireAuth, ah(async (req, res) => {
   const rows = (await db.query(
     `SELECT * FROM (SELECT * FROM messages WHERE chat_id=$1 ${before > 0 ? 'AND id < $3' : ''} ORDER BY id DESC LIMIT $2) t ORDER BY id ASC`,
     before > 0 ? [req.params.id, limit, before] : [req.params.id, limit])).rows;
-  res.json({ messages: rows.map(msgOut), hasMore: rows.length === limit });
+  const reacts = rows.length
+    ? (await db.query('SELECT message_id, user_id, emoji FROM message_reactions WHERE message_id = ANY($1)', [rows.map((r) => r.id)])).rows : [];
+  res.json({
+    messages: rows.map((r) => ({ ...msgOut(r), reactions: reacts.filter((x) => x.message_id === r.id).map((x) => ({ userId: x.user_id, emoji: x.emoji })) })),
+    hasMore: rows.length === limit,
+  });
 }));
 
 app.post('/api/chats/:id/messages', requireAuth, rateLimit('send', 600, 10 * 60 * 1000), ah(async (req, res) => {
@@ -600,6 +608,27 @@ app.delete('/api/chats/:id/messages/:mid', requireAuth, ah(async (req, res) => {
     await db.query('UPDATE chats SET pinned_message_id=NULL WHERE id=$1', [chatId]);
     pushTo(ids, { type: 'pin', chatId, messageId: null });
   }
+  res.json({ ok: true });
+}));
+
+// Tepki (emoji etiketi): kullanıcı başına mesaj başına tek tepki; emoji=null kaldırır.
+const REACTIONS = new Set(['\u2764\ufe0f', '\ud83d\udc4d', '\ud83d\ude02', '\ud83d\ude2e', '\ud83d\ude22', '\ud83d\ude4f']);
+app.put('/api/chats/:id/messages/:mid/reaction', requireAuth, rateLimit('react', 300, 10 * 60 * 1000), ah(async (req, res) => {
+  const chatId = req.params.id;
+  const mid = parseInt(req.params.mid, 10);
+  if (!(await getMember(chatId, req.uid)) || !(mid > 0)) return res.status(403).json({ error: 'forbidden' });
+  const m = (await db.query('SELECT deleted_at FROM messages WHERE id=$1 AND chat_id=$2', [mid, chatId])).rows[0];
+  if (!m) return res.status(404).json({ error: 'not_found' });
+  if (m.deleted_at) return res.status(409).json({ error: 'deleted' });
+  const emoji = (req.body || {}).emoji;
+  if (emoji === null || emoji === undefined) {
+    await db.query('DELETE FROM message_reactions WHERE message_id=$1 AND user_id=$2', [mid, req.uid]);
+  } else {
+    if (typeof emoji !== 'string' || !REACTIONS.has(emoji)) return res.status(400).json({ error: 'invalid_value' });
+    await db.query(`INSERT INTO message_reactions(message_id,user_id,emoji) VALUES ($1,$2,$3)
+                    ON CONFLICT (message_id,user_id) DO UPDATE SET emoji=$3`, [mid, req.uid, emoji]);
+  }
+  pushTo(await memberIds(chatId), { type: 'reaction', chatId, messageId: mid, userId: req.uid, emoji: emoji || null });
   res.json({ ok: true });
 }));
 
@@ -661,6 +690,7 @@ app.get('/api/files/:id', requireAuth, ah(async (req, res) => {
 // ----- v2.1 eklentileri -----
 Object.assign(extras, require('./extras').mount({
   app, requireAuth, ah, rateLimit, cleanText, pushTo, getMember, memberIds, now, isHex128, checkPassword, session, sockets,
+  bannedIds, officialId,
 }));
 
 // ----- hata yönetimi -----
@@ -719,7 +749,7 @@ function attachWs(server) {
         if (!ws.uid) {
           if (m.type !== 'auth') return;
           const p = verify(m.token);
-          const ok = p && p.typ === 'access' && (await db.query('SELECT 1 FROM users WHERE id=$1 AND verified', [p.uid])).rows.length;
+          const ok = p && p.typ === 'access' && !bannedIds.has(p.uid) && (await db.query('SELECT 1 FROM users WHERE id=$1 AND verified', [p.uid])).rows.length;
           if (!ok) { ws.send('{"type":"auth_error"}'); ws.close(4003, 'bad token'); return; }
           ws.uid = p.uid;
           clearTimeout(authTimer);
@@ -765,6 +795,8 @@ function attachWs(server) {
 // ---------- başlatma ----------
 async function start({ port = process.env.PORT || 3000 } = {}) {
   await db.init();
+  bannedIds.clear();
+  for (const r of (await db.query('SELECT id FROM users WHERE banned')).rows) bannedIds.add(r.id);
   const server = http.createServer(app);
   const wss = attachWs(server);
   const sweep = setInterval(() => {
