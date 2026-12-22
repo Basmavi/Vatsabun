@@ -26,6 +26,13 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
+      # Build number: never below 40 (v2.4 starts at 40); after that it follows the run number.
+      - name: Build number
+        run: |
+          BN=${{ github.run_number }}
+          if [ "$BN" -lt 40 ]; then BN=40; fi
+          echo "BN=$BN" >> "$GITHUB_ENV"
+
       # Sunucu adresi: GitHub > Settings > Secrets and variables > Actions > Variables > SERVER_URL
       # İletişim e-postası (isteğe bağlı): aynı yerde CONTACT_EMAIL
       - name: APK derle
@@ -35,7 +42,7 @@ jobs:
           gradle assembleDebug --no-daemon --stacktrace --console=plain \
             -PSERVER_URL="${{ vars.SERVER_URL }}" \
             -PCONTACT_EMAIL="${{ vars.CONTACT_EMAIL }}" \
-            -PBUILD_NUMBER="${{ github.run_number }}" \
+            -PBUILD_NUMBER="$BN" \
             -PGITHUB_REPO="${{ github.repository }}" \
             -PKLIPY_KEY="${{ secrets.KLIPY_KEY }}" 2>&1 | tee ../build.log
 
@@ -69,6 +76,19 @@ jobs:
       - name: Sürüm yayınla
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ github.run_number }}
-          name: Vatsabun v2.0 (derleme ${{ github.run_number }})
+          tag_name: v${{ env.BN }}
+          name: Vatsabun v2.4 (build ${{ env.BN }})
+          body: |
+            ## What's new in v2.4
+            - **Polls**: create a poll in any chat or group and vote (single or multiple choice).
+            - **Disappearing messages**: set 24 hours, 7 days or 30 days per chat (group admins only in groups).
+            - **Chat lock**: hide a chat behind a PIN; open it from "Locked chats" in the chat list.
+            - **Location sharing**: send your current location and open it in a map app.
+            - **QR contact add**: show your QR code and scan a friend's to start a chat.
+            - **Channels**: one-way broadcast channels you can create, discover and follow (not end-to-end encrypted).
+            - **Stickers**: turn any photo into a square sticker and send it.
+            - **Starred messages**: star messages and find them in one place (stored on this device only).
+            - Emoji reactions, official admin tools and a refreshed input bar from v2.2.
+            - The AI assistant was removed.
+            - Fixed: app update install error on some devices.
           files: Vatsabun.apk
