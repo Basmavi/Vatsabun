@@ -57,6 +57,9 @@ object Store {
         }
     }
 
+    fun getString(k: String): String? = prefs.getString(k, null)
+    fun putString(k: String, v: String?) { prefs.edit().apply { if (v == null) remove(k) else putString(k, v) }.apply() }
+
     fun loadSecret(): String? {
         val s = prefs.getString("secret", null) ?: return null
         return open(s)?.toString(Charsets.UTF_8)

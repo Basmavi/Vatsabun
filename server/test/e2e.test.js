@@ -2,6 +2,7 @@
 process.env.MAIL_MODE = 'memory';
 process.env.SMS_MODE = 'memory';
 process.env.RATE_LIMIT_DISABLED = '1';
+process.env.EXPIRE_SWEEP_MS = '300';
 process.env.JWT_SECRET = 'test-secret';
 if (process.env.TEST_DATABASE_URL) process.env.DATABASE_URL = process.env.TEST_DATABASE_URL; else delete process.env.DATABASE_URL;
 
@@ -672,16 +673,73 @@ test('tepkiler, ban ve toplu duyuru', async () => {
   assert.equal((await api('GET', '/api/chats', { token: b.token })).status, 200);
 });
 
-test('yapay zeka: durum ve sohbet (mock)', async () => {
-  const u = await signup('ai-a@example.com', 'parolaA123', 'Ai A', null);
-  delete process.env.GEMINI_API_KEY; delete process.env.GROQ_API_KEY; delete process.env.AI_MODE;
-  assert.equal((await api('GET', '/api/ai/status', { token: u.token })).json.available, false);
-  assert.equal((await api('POST', '/api/ai/chat', { token: u.token, body: { messages: [{ role: 'user', text: 'selam' }] } })).status, 503);
-  process.env.AI_MODE = 'mock';
-  assert.equal((await api('GET', '/api/ai/status', { token: u.token })).json.available, true);
-  const r = await api('POST', '/api/ai/chat', { token: u.token, body: { messages: [{ role: 'user', text: 'selam' }] } });
-  assert.equal(r.json.reply, 'mock: selam');
-  assert.equal((await api('POST', '/api/ai/chat', { token: u.token, body: { messages: [] } })).status, 400);
-  assert.equal((await api('POST', '/api/ai/chat', { body: { messages: [] } })).status, 401);
-  delete process.env.AI_MODE;
+test('kaybolan mesajlar, anket oyu ve kimlikle kullanıcı', async () => {
+  const a = await signup('v24-a@example.com', 'parolaA123', 'V24 A', null);
+  const b = await signup('v24-b@example.com', 'parolaB123', 'V24 B', null);
+  const { r, chatKey } = await openDirect(a, b);
+  const cid = r.json.chat ? r.json.chat.id : r.json.chatId;
+  const mk = async (id) => (await send(a, cid, chatKey, { t: 'poll', q: 'x', o: ['a', 'b'] }, 'text', id)).json.message;
+  // sınır dışı süre reddedilir
+  assert.equal((await api('PUT', `/api/chats/${cid}/ttl`, { token: a.token, body: { seconds: 5 } })).status, 400);
+  const m1 = await mk('p1');
+  assert.equal(m1.expiresAt, null);
+  // anket oyu
+  assert.equal((await api('PUT', `/api/chats/${cid}/messages/${m1.id}/vote`, { token: b.token, body: { options: [1] } })).status, 200);
+  assert.equal((await api('PUT', `/api/chats/${cid}/messages/${m1.id}/vote`, { token: b.token, body: { options: [99] } })).status, 400);
+  let list = (await api('GET', `/api/chats/${cid}/messages`, { token: a.token })).json.messages;
+  assert.deepEqual(list[0].votes, [{ userId: b.user.id, options: [1] }]);
+  await api('PUT', `/api/chats/${cid}/messages/${m1.id}/vote`, { token: b.token, body: { options: [] } });
+  list = (await api('GET', `/api/chats/${cid}/messages`, { token: a.token })).json.messages;
+  assert.deepEqual(list[0].votes, []);
+  // kaybolan mesaj
+  assert.equal((await api('PUT', `/api/chats/${cid}/ttl`, { token: b.token, body: { seconds: 86400 } })).status, 200);
+  const chats = (await api('GET', '/api/chats', { token: a.token })).json.chats;
+  assert.equal(chats.find((c) => c.id === cid).ttl, 86400);
+  const m2 = await mk('p2');
+  assert.ok(m2.expiresAt > m2.createdAt + 86000 * 1000);
+  require('../src/db').query('UPDATE messages SET expires_at=$1 WHERE id=$2', [Date.now() - 1000, m2.id]);
+  await new Promise((res) => setTimeout(res, 800));
+  list = (await api('GET', `/api/chats/${cid}/messages`, { token: a.token })).json.messages;
+  assert.equal(list.some((m) => m.id === m2.id), false);
+  assert.equal(list.some((m) => m.id === m1.id), true);
+  // kimlikle kullanıcı (QR)
+  const u = await api('GET', `/api/users/${b.user.id}`, { token: a.token });
+  assert.equal(u.json.user.name, 'V24 B');
+  assert.equal((await api('GET', `/api/users/${a.user.id}`, { token: a.token })).status, 404);
+  assert.equal((await api('GET', '/api/users/yok', { token: a.token })).status, 404);
+});
+
+test('kanallar', async () => {
+  const o = await signup('ch-o@example.com', 'parolaO123', 'Kanal Sahibi', null);
+  const f = await signup('ch-f@example.com', 'parolaF123', 'Takipçi', null);
+  const c = await api('POST', '/api/channels', { token: o.token, body: { name: 'Haberler', description: 'günlük' } });
+  assert.equal(c.status, 201);
+  const id = c.json.channel.id;
+  assert.equal(c.json.channel.owner, true);
+  assert.equal((await api('POST', '/api/channels', { token: o.token, body: { name: '' } })).status, 400);
+  // keşfet + takip
+  const d = await api('GET', '/api/channels/discover?q=haber', { token: f.token });
+  assert.equal(d.json.channels.length, 1);
+  assert.equal((await api('GET', '/api/channels/discover?q=haber', { token: o.token })).json.channels.length, 0);
+  const ws = await wsConnect(f.token);
+  assert.equal((await api('POST', `/api/channels/${id}/follow`, { token: f.token })).json.channel.following, true);
+  // yalnız sahibi paylaşır
+  assert.equal((await api('POST', `/api/channels/${id}/posts`, { token: f.token, body: { text: 'ben' } })).status, 403);
+  const waiting = waitFor(ws, (m) => m.type === 'channel_post');
+  const p = await api('POST', `/api/channels/${id}/posts`, { token: o.token, body: { text: 'Merhaba kanal' } });
+  assert.equal(p.status, 201);
+  assert.equal((await waiting).post.text, 'Merhaba kanal');
+  ws.close();
+  assert.equal((await api('GET', `/api/channels/${id}/posts`, { token: f.token })).json.posts.length, 1);
+  const mine = (await api('GET', '/api/channels', { token: f.token })).json.channels;
+  assert.equal(mine[0].lastPost, 'Merhaba kanal');
+  assert.equal(mine[0].followers, 2);
+  // sahibi ayrılamaz, takipçi ayrılır; paylaşım silinir; kanal silinir
+  assert.equal((await api('DELETE', `/api/channels/${id}/follow`, { token: o.token })).status, 400);
+  assert.equal((await api('DELETE', `/api/channels/${id}/follow`, { token: f.token })).status, 200);
+  assert.equal((await api('DELETE', `/api/channels/${id}/posts/${p.json.post.id}`, { token: f.token })).status, 403);
+  assert.equal((await api('DELETE', `/api/channels/${id}/posts/${p.json.post.id}`, { token: o.token })).status, 200);
+  assert.equal((await api('DELETE', `/api/channels/${id}`, { token: f.token })).status, 403);
+  assert.equal((await api('DELETE', `/api/channels/${id}`, { token: o.token })).status, 200);
+  assert.equal((await api('GET', `/api/channels/${id}/posts`, { token: o.token })).status, 404);
 });

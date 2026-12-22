@@ -326,6 +326,7 @@ fun CommunitiesTab(onOpenChat: (String) -> Unit) {
         item {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { creating = true }, modifier = Modifier.fillMaxWidth()) { Ic(G.PLUS, 18.dp, Color.White); Spacer(Modifier.width(6.dp)); Text("Topluluk oluştur") }
+                Button(onClick = { Nav.overlay = "channels" }, modifier = Modifier.fillMaxWidth()) { Ic(G.COMMUNITY, 18.dp, Color.White); Spacer(Modifier.width(6.dp)); Text("Kanallar") }
                 Text(
                     "Topluluk, ilgili grupları tek çatı altında toplar ve bir Duyurular grubu içerir. Gruplara katılma, şifreli anahtar gerektiği için ilgili grubun yöneticisinin onayıyla olur.",
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -366,6 +366,18 @@ object Repo {
     val broadcasts = mutableStateListOf<Broadcast>()
     val bannedList = mutableStateListOf<Pair<String, String>>()
 
+    /** Anket oyları: mesaj numarası -> (kullanıcı, seçilen seçenekler). */
+    val votes = mutableStateMapOf<Int, List<Pair<String, List<Int>>>>()
+
+    private fun readVotes(id: Int, arr: JSONArray?) {
+        if (arr == null) return
+        val l = (0 until arr.length()).map { arr.getJSONObject(it) }.map { o ->
+            val a = o.getJSONArray("options")
+            o.getString("userId") to (0 until a.length()).map { a.getInt(it) }
+        }
+        if (l.isEmpty()) votes.remove(id) else votes[id] = l
+    }
+
     private fun readReactions(id: Int, arr: JSONArray?) {
         if (arr == null) return
         val l = (0 until arr.length()).map { arr.getJSONObject(it) }.map { it.getString("userId") to it.getString("emoji") }
@@ -429,6 +441,7 @@ object Repo {
 
     private fun parseRaw(j: JSONObject): RawMsg {
         if (j.has("reactions")) readReactions(j.getInt("id"), j.optJSONArray("reactions"))
+        if (j.has("votes")) readVotes(j.getInt("id"), j.optJSONArray("votes"))
         return parseRaw0(j)
     }
 
@@ -443,6 +456,7 @@ object Repo {
         createdAt = j.optDouble("createdAt", 0.0).toLong(),
         editedAt = if (j.isNull("editedAt")) 0 else j.optDouble("editedAt", 0.0).toLong(),
         deletedAt = if (j.isNull("deletedAt")) 0 else j.optDouble("deletedAt", 0.0).toLong(),
+        expiresAt = if (j.isNull("expiresAt")) 0 else j.optDouble("expiresAt", 0.0).toLong(),
     )
 
     private fun parseChat(j: JSONObject): Chat {
@@ -474,6 +488,7 @@ object Repo {
             members = members,
             pinnedMessageId = if (j.isNull("pinnedMessageId") || !j.has("pinnedMessageId")) null else j.optInt("pinnedMessageId"),
             avatarV = j.optDouble("avatarV", 0.0).toLong(),
+            ttl = j.optInt("ttl", 0),
         )
     }
 
@@ -549,7 +564,13 @@ object Repo {
         if (key == null) return bad()
         return try {
             val j = JSONObject(Crypto.decryptMessage(key, raw.chatId, raw.senderId, raw.iv, raw.ct))
-            val file = if (j.optString("t") == "file") {
+            val tt = j.optString("t")
+            val poll = if (tt == "poll") {
+                val oa = j.getJSONArray("o")
+                PollInfo(j.optString("q"), (0 until oa.length()).map { oa.getString(it) }, j.optBoolean("multi", false))
+            } else null
+            val loc = if (tt == "loc") LocInfo(j.getDouble("lat"), j.getDouble("lon")) else null
+            val file = if (tt == "file") {
                 FileInfo(
                     j.getString("id"), j.optString("name", "dosya"), j.optString("mime", "application/octet-stream"),
                     j.optLong("size", 0), j.optString("sha", ""), j.optInt("dur", 0),
@@ -557,8 +578,9 @@ object Repo {
             } else null
             Msg(
                 key = raw.clientId ?: "s${raw.id}", id = raw.id, chatId = raw.chatId, senderId = raw.senderId,
-                createdAt = raw.createdAt, text = if (file == null) j.optString("text", "") else null,
-                file = file, status = 1, clientId = raw.clientId,
+                createdAt = raw.createdAt,
+                text = when { file != null -> null; poll != null -> "Anket: " + poll.q; loc != null -> "Konum"; else -> j.optString("text", "") },
+                file = file, status = 1, clientId = raw.clientId, poll = poll, loc = loc, expiresAt = raw.expiresAt,
                 reply = j.optJSONObject("re")?.let { ReplyRef(it.optInt("id"), it.optString("who"), it.optString("text")) },
                 edited = raw.editedAt > 0,
             )
@@ -653,11 +675,63 @@ object Repo {
         scope.launch { doSend(chatId, cid, textBody(t, reply), "text") }
     }
 
+    private fun sendSpecial(chatId: String, body: JSONObject, shown: Msg) {
+        upsert(chatId, shown)
+        Sounds.sent()
+        scope.launch { doSend(chatId, shown.clientId!!, body, "text") }
+    }
+
+    /** Anket gönder (soru + 2-10 seçenek). */
+    fun sendPoll(chatId: String, q: String, options: List<String>, multi: Boolean) {
+        val self = me ?: return
+        val opts = options.map { it.trim() }.filter { it.isNotEmpty() }.take(10)
+        if (q.isBlank() || opts.size < 2) return
+        val cid = UUID.randomUUID().toString()
+        val body = JSONObject().put("t", "poll").put("q", q.trim()).put("o", JSONArray(opts)).put("multi", multi)
+        sendSpecial(chatId, body, Msg(cid, 0, chatId, self.id, System.currentTimeMillis(), "Anket: " + q.trim(), null, 0, clientId = cid, poll = PollInfo(q.trim(), opts, multi)))
+    }
+
+    /** Konum gönder. */
+    fun sendLocation(chatId: String, lat: Double, lon: Double) {
+        val self = me ?: return
+        val cid = UUID.randomUUID().toString()
+        val body = JSONObject().put("t", "loc").put("lat", lat).put("lon", lon)
+        sendSpecial(chatId, body, Msg(cid, 0, chatId, self.id, System.currentTimeMillis(), "Konum", null, 0, clientId = cid, loc = LocInfo(lat, lon)))
+    }
+
+    /** Ankette oy ver (boş liste oyu geri çeker). */
+    fun vote(chatId: String, m: Msg, options: List<Int>) {
+        val self = me ?: return
+        if (m.id <= 0) return
+        val old = votes[m.id]
+        val rest = (old ?: emptyList()).filter { it.first != self.id }
+        val now = if (options.isEmpty()) rest else rest + (self.id to options)
+        if (now.isEmpty()) votes.remove(m.id) else votes[m.id] = now
+        scope.launch {
+            try {
+                withContext(io) { Api.request("PUT", "/api/chats/$chatId/messages/${m.id}/vote", JSONObject().put("options", JSONArray(options))) }
+            } catch (e: Exception) {
+                if (old == null) votes.remove(m.id) else votes[m.id] = old
+                notice = errorText(e)
+            }
+        }
+    }
+
+    /** Kaybolan mesaj süresi (saniye; 0 kapalı). */
+    fun setTtl(chatId: String, seconds: Int) {
+        scope.launch {
+            try {
+                withContext(io) { Api.request("PUT", "/api/chats/$chatId/ttl", JSONObject().put("seconds", seconds)) }
+                updateChat(chatId) { it.copy(ttl = seconds) }
+            } catch (e: Exception) { notice = errorText(e) }
+        }
+    }
+
     /** Kendi metin mesajını düzenle. */
     fun editMessage(chatId: String, m: Msg, newText: String) {
         val t = newText.trim()
         val self = me ?: return
-        if (t.isEmpty() || m.id == 0 || m.senderId != self.id || m.file != null) return
+        if (t.isEmpty() || m.id == 0 || m.senderId != self.id || m.file != null || m.poll != null || m.loc != null) return
         if (t == m.text) return
         val c = chatOf(chatId) ?: return
         val key = chatKey(c) ?: return
@@ -706,6 +780,7 @@ object Repo {
     fun retry(chatId: String, m: Msg) {
         val cid = m.clientId ?: return
         val t = m.text ?: return
+        if (m.poll != null || m.loc != null) return
         upsert(chatId, m.copy(status = 0))
         scope.launch { doSend(chatId, cid, textBody(t, m.reply), "text") }
     }
@@ -1014,6 +1089,23 @@ object Repo {
                 broadcasts.add(0, Broadcast(j.optString("id"), t, j.optDouble("createdAt", 0.0).toLong()))
                 notice = "Vatsabun duyurusu: " + t
             }
+            "poll_vote" -> {
+                val mid = j.optInt("messageId"); val uid = j.optString("userId")
+                val a = j.optJSONArray("options")
+                val opts = if (a == null) emptyList() else (0 until a.length()).map { a.getInt(it) }
+                val rest = (votes[mid] ?: emptyList()).filter { it.first != uid }
+                val now = if (opts.isEmpty()) rest else rest + (uid to opts)
+                if (now.isEmpty()) votes.remove(mid) else votes[mid] = now
+            }
+            "chat_ttl" -> updateChat(j.optString("chatId")) { it.copy(ttl = j.optInt("ttl")) }
+            "messages_expired" -> {
+                val cid = j.optString("chatId")
+                val a = j.optJSONArray("ids")
+                val ids = if (a == null) emptySet() else (0 until a.length()).map { a.getInt(it) }.toSet()
+                messages[cid] = (messages[cid] ?: emptyList()).filter { it.id !in ids }
+                scope.launch { refreshChats() }
+            }
+            "channel_post", "channel_post_deleted", "channel_deleted" -> scope.launch { Channels.onEvent(j) }
             "banned" -> logout("Hesabın resmi hesap tarafından banlandı.")
             "message_edit", "message_delete" -> scope.launch {
                 val raw = parseRaw(j.getJSONObject("message"))

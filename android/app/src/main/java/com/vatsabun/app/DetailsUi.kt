@@ -143,6 +143,14 @@ fun NewChatScreen(onBack: () -> Unit, onOpened: (String) -> Unit, onNewGroup: ()
                 Spacer(Modifier.width(12.dp))
                 Text("Yeni grup", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             }
+            Row(
+                Modifier.fillMaxWidth().clickable { Nav.overlay = "qr" }.padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.width(44.dp), contentAlignment = Alignment.Center) { Ic(G.QR, 30.dp) }
+                Spacer(Modifier.width(12.dp))
+                Text("QR ile kişi ekle", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            }
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
             UserSearch("Sohbet başlat", emptySet()) { u ->
                 if (!busy) {
@@ -272,6 +280,9 @@ fun ChatDetailsScreen(chatId: String, onBack: () -> Unit, onLeft: () -> Unit) {
             } else {
                 InfoRow("Grup anahtarı", "AES-256-GCM · her üyeye ECDH (P-384) ile ayrı sarılır")
             }
+
+            TtlSection(chat, canEdit = !chat.isGroup || amAdmin)
+            LockSwitchRow(chat.id)
 
             if (chat.isGroup) {
                 SectionTitle("ÜYELER")

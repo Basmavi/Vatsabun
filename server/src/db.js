@@ -82,6 +82,14 @@ CREATE TABLE IF NOT EXISTS broadcasts (
   text       TEXT NOT NULL,
   created_at DOUBLE PRECISION NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ai_messages (
+  id         SERIAL PRIMARY KEY,
+  user_id    TEXT NOT NULL,
+  role       TEXT NOT NULL,
+  text       TEXT NOT NULL,
+  created_at DOUBLE PRECISION NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ai_messages_user ON ai_messages (user_id, id);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS two_factor BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'everyone';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_v DOUBLE PRECISION NOT NULL DEFAULT 0;
@@ -145,6 +153,35 @@ CREATE TABLE IF NOT EXISTS community_requests (
   created_at   DOUBLE PRECISION NOT NULL,
   PRIMARY KEY (community_id, chat_id, user_id)
 );
+ALTER TABLE chats ADD COLUMN IF NOT EXISTS ttl INT NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS expires_at DOUBLE PRECISION;
+CREATE INDEX IF NOT EXISTS messages_exp_idx ON messages(expires_at);
+CREATE TABLE IF NOT EXISTS poll_votes (
+  message_id INT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  user_id    TEXT NOT NULL,
+  option_idx INT NOT NULL,
+  PRIMARY KEY (message_id, user_id, option_idx)
+);
+CREATE TABLE IF NOT EXISTS channels (
+  id          TEXT PRIMARY KEY,
+  owner_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  created_at  DOUBLE PRECISION NOT NULL
+);
+CREATE TABLE IF NOT EXISTS channel_follows (
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at DOUBLE PRECISION NOT NULL,
+  PRIMARY KEY (channel_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS channel_posts (
+  id         SERIAL PRIMARY KEY,
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  text       TEXT NOT NULL,
+  created_at DOUBLE PRECISION NOT NULL
+);
+CREATE INDEX IF NOT EXISTS channel_posts_idx ON channel_posts(channel_id, id);
 `;
 
 let impl = null;

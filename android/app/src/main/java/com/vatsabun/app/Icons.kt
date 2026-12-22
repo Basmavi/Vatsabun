@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 enum class G {
     CLOSE, CHECK, CHECK2, CLOCK, PIN, LOCK, EDIT, REPLY, TRASH, CLIP, MIC, IMAGE, VIDEO, MUSIC, DOC,
     COPY, BLOCK, PLAY, PAUSE, WARN, CHAT, GROUP, INFO, UP, REC, PHONE, PHONE_OFF, CAMERA, CAMERA_OFF,
-    SPEAKER, EAR, BLUETOOTH, HEADSET, SCREEN, MIC_OFF, FLIP, STATUS, COMMUNITY, PLUS,
+    SPEAKER, EAR, BLUETOOTH, HEADSET, SCREEN, MIC_OFF, FLIP, STATUS, COMMUNITY, PLUS, POLL, STAR, STAR_ON, QR, LOC,
 }
 
 @Composable
@@ -116,6 +116,11 @@ private fun DrawScope.drawIc(ic: G, c: Color) {
         G.UP -> { line(12f, 19f, 12f, 5f); poly(6f, 11f, 12f, 5f, 18f, 11f) }
         G.REC -> circle(12f, 12f, 6f, fill = true)
         G.STATUS -> { circle(12f, 12f, 9f); circle(12f, 12f, 4.5f, fill = true) }
+        G.POLL -> { line(5f, 6f, 17f, 6f); line(5f, 12f, 20f, 12f); line(5f, 18f, 11f, 18f) }
+        G.STAR -> poly(12f, 3f, 14.8f, 9f, 21f, 9.6f, 16.3f, 13.8f, 17.8f, 20f, 12f, 16.8f, 6.2f, 20f, 7.7f, 13.8f, 3f, 9.6f, 9.2f, 9f, close = true)
+        G.STAR_ON -> poly(12f, 3f, 14.8f, 9f, 21f, 9.6f, 16.3f, 13.8f, 17.8f, 20f, 12f, 16.8f, 6.2f, 20f, 7.7f, 13.8f, 3f, 9.6f, 9.2f, 9f, close = true, fill = true)
+        G.QR -> { rrect(4f, 4f, 6f, 6f, 1f); rrect(14f, 4f, 6f, 6f, 1f); rrect(4f, 14f, 6f, 6f, 1f); rrect(14f, 14f, 2.5f, 2.5f, 0.5f, fill = true); rrect(17.5f, 17.5f, 2.5f, 2.5f, 0.5f, fill = true) }
+        G.LOC -> { poly(12f, 21f, 5.5f, 12f, 7f, 6f, 12f, 3f, 17f, 6f, 18.5f, 12f, close = true); circle(12f, 10f, 2.5f) }
         G.PLUS -> { line(12f, 5f, 12f, 19f); line(5f, 12f, 19f, 12f) }
         G.COMMUNITY -> {
             circle(12f, 7f, 2.6f); circle(5.5f, 10f, 2.2f); circle(18.5f, 10f, 2.2f)

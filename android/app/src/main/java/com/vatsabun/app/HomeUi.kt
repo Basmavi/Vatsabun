@@ -41,7 +41,7 @@ import androidx.compose.ui.unit.sp
 
 /** Ana ekran: alt sekmeler (Sohbetler · Gruplar · Bilgiler), üstte yeşil→turuncu başlık. */
 @Composable
-fun HomeScreen(onOpenChat: (String) -> Unit, onNewChat: () -> Unit, onNewGroup: () -> Unit, onOpenAi: () -> Unit = {}) {
+fun HomeScreen(onOpenChat: (String) -> Unit, onNewChat: () -> Unit, onNewGroup: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
 
     Scaffold(
@@ -127,10 +127,7 @@ fun HomeScreen(onOpenChat: (String) -> Unit, onNewChat: () -> Unit, onNewGroup: 
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (tab) {
-                    0 -> Column(Modifier.fillMaxSize()) {
-                        AiRow(onOpenAi)
-                        Box(Modifier.weight(1f)) { ChatList(groupsOnly = false, onOpenChat = onOpenChat) }
-                    }
+                    0 -> ChatList(groupsOnly = false, onOpenChat = onOpenChat)
                     1 -> StatusTab()
                     2 -> CommunitiesTab(onOpenChat)
                     3 -> ChatList(groupsOnly = true, onOpenChat = onOpenChat)
@@ -143,7 +140,7 @@ fun HomeScreen(onOpenChat: (String) -> Unit, onNewChat: () -> Unit, onNewGroup: 
 
 @Composable
 private fun ChatList(groupsOnly: Boolean, onOpenChat: (String) -> Unit) {
-    val list = Repo.chats.filter { !groupsOnly || it.isGroup }
+    val list = Repo.chats.filter { (!groupsOnly || it.isGroup) && it.id !in ChatLock.locked }
     if (list.isEmpty()) {
         Column(
             Modifier.fillMaxSize().padding(32.dp),
@@ -165,6 +162,7 @@ private fun ChatList(groupsOnly: Boolean, onOpenChat: (String) -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp,
             )
         }
+        if (!groupsOnly) LockedChatsRow(onOpenChat)
         return
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
@@ -172,6 +170,7 @@ private fun ChatList(groupsOnly: Boolean, onOpenChat: (String) -> Unit) {
             ChatRow(c) { onOpenChat(c.id) }
             HorizontalDivider(Modifier.padding(start = 76.dp), color = MaterialTheme.colorScheme.surfaceVariant)
         }
+        if (!groupsOnly) item { LockedChatsRow(onOpenChat) }
     }
 }
 

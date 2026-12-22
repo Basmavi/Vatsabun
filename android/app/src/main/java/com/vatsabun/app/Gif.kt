@@ -239,7 +239,7 @@ fun GifPicker(onPick: (File) -> Unit, onClose: () -> Unit) {
 
 /** Sohbet içinde görsel/GIF: şifreyi çözüp küçük resim olarak gösterir, dokununca açar. */
 @Composable
-fun ImageBubble(chatId: String, f: FileInfo, onOpen: () -> Unit, onLong: () -> Unit) {
+fun ImageBubble(chatId: String, f: FileInfo, onOpen: () -> Unit, onLong: () -> Unit, box: androidx.compose.ui.unit.Dp = 220.dp) {
     val ctx = LocalContext.current
     val loader = gifLoader()
     var file by remember(f.id) { mutableStateOf<File?>(null) }
@@ -251,7 +251,7 @@ fun ImageBubble(chatId: String, f: FileInfo, onOpen: () -> Unit, onLong: () -> U
         catch (e: Exception) { failed = true }
     }
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
-    val mod = Modifier.size(width = 220.dp, height = 220.dp).clip(shape)
+    val mod = Modifier.size(width = box, height = box).clip(shape)
         .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
         .combinedClickableCompat({ if (allowed) onOpen() else allowed = true }, onLong)
     Box(mod, contentAlignment = Alignment.Center) {

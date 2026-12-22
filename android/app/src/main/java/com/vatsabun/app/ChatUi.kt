@@ -79,12 +79,12 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
         return
     }
     val self = Repo.me
-    val msgs = Repo.messages[chatId] ?: emptyList()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     var input by remember { mutableStateOf("") }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val msgs = (Repo.messages[chatId] ?: emptyList()).filter { it.expiresAt == 0L || it.expiresAt > now }
 
     DisposableEffect(chatId) {
         Repo.openChatId = chatId
@@ -115,6 +115,23 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
     var confirmDelete by remember { mutableStateOf<Msg?>(null) }
     var showAttach by remember { mutableStateOf(false) }
     var showGif by remember { mutableStateOf(false) }
+    var showPoll by remember { mutableStateOf(false) }
+    val stickerPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            try { val f = Sticker.make(uri); Repo.sendFile(chatId, Uri.fromFile(f), nameOverride = "sticker.png", mimeOverride = "image/png") }
+            catch (e: Exception) { Repo.notice = errorText(e) }
+        }
+    }
+    val sendLoc = {
+        Repo.notice = "Konum alınıyor…"
+        Loc.fetch(ctx) { l ->
+            if (l == null) Repo.notice = "Konum alınamadı. Konum servisini açıp tekrar dene."
+            else { Repo.notice = null; Repo.sendLocation(chatId, l.latitude, l.longitude) }
+        }
+    }
+    val locPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        if (r.values.any { it }) sendLoc() else Repo.notice = "Konum izni verilmedi."
+    }
 
     fun finishRecording() {
         val r = Recorder.stop()
@@ -173,13 +190,14 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
         .filter { it.key.startsWith("$chatId|") && now - it.value < 4000 }
         .map { it.key.substringAfter('|') }
     val other = Repo.otherMember(chat)
-    val subtitle: String = when {
+    val subtitle0: String = when {
         typers.isNotEmpty() && chat.isGroup -> Repo.senderName(chat, typers.first()).substringBefore(' ') + " yazıyor…"
         typers.isNotEmpty() -> "yazıyor…"
         chat.isGroup -> chat.members.joinToString(", ") { it.name.substringBefore(' ') }
         other?.online == true -> "çevrimiçi"
         else -> ""
     }
+    val subtitle = if (chat.ttl > 0) (if (subtitle0.isEmpty()) "" else "$subtitle0 · ") + "kaybolan mesajlar: " + ttlName(chat.ttl) else subtitle0
 
     val startCall = rememberCallStarter()
     Column(
@@ -385,6 +403,11 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
         onClose = { showGif = false },
     )
 
+    if (showPoll) PollCreateDialog(
+        onSend = { q, o, multi -> showPoll = false; Repo.sendPoll(chatId, q, o, multi) },
+        onClose = { showPoll = false },
+    )
+
     // Ek menüsü
     if (showAttach) {
         AlertDialog(
@@ -412,6 +435,24 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                         Text("GIF", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.width(24.dp))
                         Spacer(Modifier.width(14.dp))
                         Text("GIF ara", fontSize = 17.sp)
+                    }
+                    for ((ic, label, act) in listOf(
+                        Triple(G.POLL, "Anket", { showPoll = true }),
+                        Triple(G.LOC, "Konum", {
+                            val ok = androidx.core.content.ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                                androidx.core.content.ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                            if (ok) sendLoc() else locPerm.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                        }),
+                        Triple(G.IMAGE, "Çıkartma yap", { stickerPicker.launch("image/*") }),
+                    )) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { showAttach = false; act() }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Ic(ic, 24.dp)
+                            Spacer(Modifier.width(14.dp))
+                            Text(label, fontSize = 17.sp)
+                        }
                     }
                     Text("Dosya sınırı 25 MB · sesli mesaj için mikrofon düğmesi (en fazla 5 dk)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -457,7 +498,11 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                     }
                     if (m.id > 0) item(G.REPLY, "Yanıtla") { editing = null; replyTo = m }
                     if (m.text != null) item(G.COPY, "Kopyala") { clipboard.setText(AnnotatedString(m.text)); Repo.notice = "Kopyalandı." }
-                    if (mine && m.id > 0 && m.text != null) item(G.EDIT, "Düzenle") { replyTo = null; editing = m; input = m.text }
+                    if (mine && m.id > 0 && m.text != null && m.poll == null && m.loc == null) item(G.EDIT, "Düzenle") { replyTo = null; editing = m; input = m.text }
+                    if (m.id > 0 && m.text != null && !m.deleted) {
+                        val st = Starred.has(chatId, m.id)
+                        item(if (st) G.STAR_ON else G.STAR, if (st) "Yıldızı kaldır" else "Yıldızla") { Starred.toggle(chat, m) }
+                    }
                     if (m.id > 0) item(G.PIN, if (pinnedNow) "Sabitlemeyi kaldır" else "Sabitle") { Repo.pinMessage(chatId, if (pinnedNow) null else m.id) }
                     if (mine && m.id > 0) item(G.TRASH, "Herkesten sil") { confirmDelete = m }
                 }
@@ -534,8 +579,10 @@ private fun MsgBubbleBody(c: Chat, m: Msg, bg: Color, onFile: (FileInfo) -> Unit
                         Ic(G.LOCK, 16.dp, MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.width(6.dp))
                         Text("Bu mesaj çözülemedi", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
                     }
+                    m.poll != null -> PollBubble(c.id, m)
+                    m.loc != null -> LocBubble(m, onMenu)
                     file != null && file.id.isNotEmpty() && file.mime.startsWith("image/") ->
-                        ImageBubble(c.id, file, onOpen = { onFile(file) }, onLong = onMenu)
+                        ImageBubble(c.id, file, onOpen = { onFile(file) }, onLong = onMenu, box = if (file.name == "sticker.png") 150.dp else 220.dp)
                     file != null && file.dur > 0 -> Row(
                         Modifier.combinedClickable(enabled = file.id.isNotEmpty(), onClick = { onFile(file) }, onLongClick = onMenu).padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,

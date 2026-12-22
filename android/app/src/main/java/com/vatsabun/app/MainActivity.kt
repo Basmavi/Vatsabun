@@ -120,12 +120,16 @@ private fun SignedInRoot() {
         return
     }
 
+    when (Nav.overlay) {
+        "channels" -> { ChannelsScreen(onClose = { Nav.overlay = null }); return }
+        "starred" -> { StarredScreen(onBack = { Nav.overlay = null }, onOpenChat = { id -> Nav.overlay = null; stack = stack + Screen.ChatView(id) }); return }
+        "qr" -> { QrScreen(onBack = { Nav.overlay = null }, onOpened = { id -> Nav.overlay = null; stack = stack + Screen.ChatView(id) }); return }
+    }
     when (val s = stack.last()) {
         is Screen.Home -> HomeScreen(
             onOpenChat = { stack = stack + Screen.ChatView(it) },
             onNewChat = { stack = stack + Screen.NewChat },
             onNewGroup = { stack = stack + Screen.NewGroup },
-            onOpenAi = { stack = stack + Screen.Ai },
         )
         is Screen.ChatView -> ChatScreen(
             s.id,
@@ -142,7 +146,6 @@ private fun SignedInRoot() {
             onOpened = { id -> stack = stack.dropLast(1) + Screen.ChatView(id) },
             onNewGroup = { stack = stack.dropLast(1) + Screen.NewGroup },
         )
-        is Screen.Ai -> AiScreen(onBack = { stack = stack.dropLast(1) })
         is Screen.NewGroup -> NewGroupScreen(
             onBack = { stack = stack.dropLast(1) },
             onCreated = { id -> stack = stack.dropLast(1) + Screen.ChatView(id) },

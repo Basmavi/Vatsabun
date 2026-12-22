@@ -40,6 +40,7 @@ data class RawMsg(
     val createdAt: Long,
     val editedAt: Long = 0,
     val deletedAt: Long = 0,
+    val expiresAt: Long = 0,
 )
 
 /** dur: sesli mesaj süresi (saniye), 0 ise sesli mesaj değil. */
@@ -63,7 +64,16 @@ data class Msg(
     val reply: ReplyRef? = null,
     val edited: Boolean = false,
     val deleted: Boolean = false,
+    val poll: PollInfo? = null,
+    val loc: LocInfo? = null,
+    val expiresAt: Long = 0,
 )
+
+/** Anket (şifreli mesaj yükünde): soru, seçenekler, çoklu seçim. */
+data class PollInfo(val q: String, val options: List<String>, val multi: Boolean)
+
+/** Konum (şifreli mesaj yükünde). */
+data class LocInfo(val lat: Double, val lon: Double)
 
 data class Chat(
     val id: String,
@@ -79,6 +89,7 @@ data class Chat(
     val members: List<Member>,
     val pinnedMessageId: Int? = null,
     val avatarV: Long = 0,
+    val ttl: Int = 0,
 ) {
     val isGroup: Boolean get() = type == "group"
 }
@@ -89,5 +100,4 @@ sealed interface Screen {
     data class ChatDetails(val id: String) : Screen
     data object NewChat : Screen
     data object NewGroup : Screen
-    data object Ai : Screen
 }

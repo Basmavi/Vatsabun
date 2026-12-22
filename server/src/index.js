@@ -85,7 +85,7 @@ const hidden = (u) => ({ ...u, about: '', avatar_v: 0 });
 const msgOut = (m) => ({
   id: m.id, chatId: m.chat_id, senderId: m.sender_id, clientId: m.client_id,
   iv: m.iv, ct: m.ct, kind: m.kind, createdAt: m.created_at,
-  editedAt: m.edited_at || null, deletedAt: m.deleted_at || null,
+  editedAt: m.edited_at || null, deletedAt: m.deleted_at || null, expiresAt: m.expires_at || null,
 });
 
 async function getMember(chatId, uid) {
@@ -389,7 +389,7 @@ app.get('/api/chats', requireAuth, ah(async (req, res) => {
   const uid = req.uid;
   const mine = `SELECT chat_id FROM chat_members WHERE user_id=$1`;
   const chats = (await db.query(
-    `SELECT c.id, c.type, c.name, c.avatar_v, c.created_by, c.created_at, c.pinned_message_id, m.wrapped_key, m.wrapped_by, m.last_read_id,
+    `SELECT c.id, c.type, c.name, c.avatar_v, c.created_by, c.created_at, c.pinned_message_id, c.ttl, m.wrapped_key, m.wrapped_by, m.last_read_id,
             (SELECT pub_key FROM users WHERE id = m.wrapped_by) AS wrapped_by_pub
        FROM chats c JOIN chat_members m ON m.chat_id=c.id WHERE m.user_id=$1`, [uid])).rows;
   const members = (await db.query(
@@ -397,7 +397,7 @@ app.get('/api/chats', requireAuth, ah(async (req, res) => {
        FROM chat_members cm JOIN users u ON u.id=cm.user_id WHERE cm.chat_id IN (${mine})`, [uid])).rows;
   const last = (await db.query(
     `SELECT DISTINCT ON (chat_id) id, chat_id, sender_id, client_id, iv, ct, kind, created_at, edited_at, deleted_at
-       FROM messages WHERE chat_id IN (${mine}) ORDER BY chat_id, id DESC`, [uid])).rows;
+       FROM messages WHERE chat_id IN (${mine}) AND (expires_at IS NULL OR expires_at > $2) ORDER BY chat_id, id DESC`, [uid, now()])).rows;
   const unread = (await db.query(
     `SELECT m.chat_id, COUNT(*)::int AS n FROM messages m
        JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=$1
@@ -419,6 +419,7 @@ app.get('/api/chats', requireAuth, ah(async (req, res) => {
     wrappedKey: c.wrapped_key, wrappedBy: c.wrapped_by, wrappedByPublicKey: c.wrapped_by_pub || null, lastReadId: c.last_read_id,
     unread: unrBy[c.id] || 0,
     pinnedMessageId: c.pinned_message_id || null,
+    ttl: c.ttl || 0,
     lastMessage: lastBy[c.id] ? msgOut(lastBy[c.id]) : null,
     members: (mem[c.id] || []).map((m) => ({
       id: m.user_id, name: m.name, about: m.about, publicKey: m.pub_key, role: m.role, avatarV: m.avatar_v || 0, official: !!(m.verified && isOfficial(m.email)),
@@ -546,12 +547,19 @@ app.get('/api/chats/:id/messages', requireAuth, ah(async (req, res) => {
   const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 100);
   const before = parseInt(req.query.before, 10);
   const rows = (await db.query(
-    `SELECT * FROM (SELECT * FROM messages WHERE chat_id=$1 ${before > 0 ? 'AND id < $3' : ''} ORDER BY id DESC LIMIT $2) t ORDER BY id ASC`,
-    before > 0 ? [req.params.id, limit, before] : [req.params.id, limit])).rows;
+    `SELECT * FROM (SELECT * FROM messages WHERE chat_id=$1 AND (expires_at IS NULL OR expires_at > ${before > 0 ? '$4' : '$3'}) ${before > 0 ? 'AND id < $3' : ''} ORDER BY id DESC LIMIT $2) t ORDER BY id ASC`,
+    before > 0 ? [req.params.id, limit, before, now()] : [req.params.id, limit, now()])).rows;
+  const votes = rows.length
+    ? (await db.query('SELECT message_id, user_id, option_idx FROM poll_votes WHERE message_id = ANY($1)', [rows.map((r) => r.id)])).rows : [];
+  const votesOf = (id) => {
+    const o = {};
+    for (const v of votes) if (v.message_id === id) (o[v.user_id] = o[v.user_id] || []).push(v.option_idx);
+    return Object.entries(o).map(([userId, options]) => ({ userId, options }));
+  };
   const reacts = rows.length
     ? (await db.query('SELECT message_id, user_id, emoji FROM message_reactions WHERE message_id = ANY($1)', [rows.map((r) => r.id)])).rows : [];
   res.json({
-    messages: rows.map((r) => ({ ...msgOut(r), reactions: reacts.filter((x) => x.message_id === r.id).map((x) => ({ userId: x.user_id, emoji: x.emoji })) })),
+    messages: rows.map((r) => ({ ...msgOut(r), reactions: reacts.filter((x) => x.message_id === r.id).map((x) => ({ userId: x.user_id, emoji: x.emoji })), votes: votesOf(r.id) })),
     hasMore: rows.length === limit,
   });
 }));
@@ -563,10 +571,12 @@ app.post('/api/chats/:id/messages', requireAuth, rateLimit('send', 600, 10 * 60 
   const kind = b.kind === 'file' ? 'file' : 'text';
   if (!isB64(b.iv, 32) || !isB64(b.ct, 200000)) return res.status(400).json({ error: 'invalid_message' });
   const clientId = typeof b.clientId === 'string' && b.clientId.length <= 64 ? b.clientId : null;
+  const ttl = ((await db.query('SELECT ttl FROM chats WHERE id=$1', [chatId])).rows[0] || {}).ttl || 0;
+  const t0 = now();
   let row = (await db.query(
-    `INSERT INTO messages(chat_id,sender_id,client_id,iv,ct,kind,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)
+    `INSERT INTO messages(chat_id,sender_id,client_id,iv,ct,kind,created_at,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
      ON CONFLICT (chat_id,sender_id,client_id) DO NOTHING RETURNING *`,
-    [chatId, req.uid, clientId, b.iv, b.ct, kind, now()])).rows[0];
+    [chatId, req.uid, clientId, b.iv, b.ct, kind, t0, ttl > 0 ? t0 + ttl * 1000 : null])).rows[0];
   let duplicate = false;
   if (!row) {
     duplicate = true;
@@ -634,6 +644,49 @@ app.put('/api/chats/:id/messages/:mid/reaction', requireAuth, rateLimit('react',
   res.json({ ok: true });
 }));
 
+// Kaybolan mesajlar: süre (saniye) 0 = kapalı. Grupta yalnızca yönetici değiştirir.
+const TTLS = new Set([0, 86400, 604800, 2592000]);
+app.put('/api/chats/:id/ttl', requireAuth, ah(async (req, res) => {
+  const chatId = req.params.id;
+  const mem = await getMember(chatId, req.uid);
+  if (!mem) return res.status(403).json({ error: 'forbidden' });
+  const secs = (req.body || {}).seconds;
+  if (!TTLS.has(secs)) return res.status(400).json({ error: 'invalid_value' });
+  const ch = (await db.query('SELECT type FROM chats WHERE id=$1', [chatId])).rows[0];
+  if (ch && ch.type === 'group' && mem.role !== 'admin') return res.status(403).json({ error: 'forbidden' });
+  await db.query('UPDATE chats SET ttl=$1 WHERE id=$2', [secs, chatId]);
+  pushTo(await memberIds(chatId), { type: 'chat_ttl', chatId, ttl: secs });
+  res.json({ ok: true, ttl: secs });
+}));
+
+// Anket oyu: options = seçilen seçenek numaraları (boş dizi oyu geri çeker). Seçenek metinleri şifreli kalır, oylar düz tutulur.
+app.put('/api/chats/:id/messages/:mid/vote', requireAuth, rateLimit('vote', 300, 10 * 60 * 1000), ah(async (req, res) => {
+  const chatId = req.params.id;
+  const mid = parseInt(req.params.mid, 10);
+  if (!(await getMember(chatId, req.uid)) || !(mid > 0)) return res.status(403).json({ error: 'forbidden' });
+  const m = (await db.query('SELECT deleted_at FROM messages WHERE id=$1 AND chat_id=$2', [mid, chatId])).rows[0];
+  if (!m) return res.status(404).json({ error: 'not_found' });
+  if (m.deleted_at) return res.status(409).json({ error: 'deleted' });
+  const opts = (req.body || {}).options;
+  if (!Array.isArray(opts) || opts.length > 12 || !opts.every((x) => Number.isInteger(x) && x >= 0 && x < 12)) return res.status(400).json({ error: 'invalid_value' });
+  const uniq = [...new Set(opts)];
+  await db.tx(async (q) => {
+    await q('DELETE FROM poll_votes WHERE message_id=$1 AND user_id=$2', [mid, req.uid]);
+    for (const o of uniq) await q('INSERT INTO poll_votes(message_id,user_id,option_idx) VALUES ($1,$2,$3)', [mid, req.uid, o]);
+  });
+  pushTo(await memberIds(chatId), { type: 'poll_vote', chatId, messageId: mid, userId: req.uid, options: uniq });
+  res.json({ ok: true });
+}));
+
+// Kullanıcıyı kimliğiyle getir (QR ile kişi ekleme). Görünürlük ayarına uyar.
+app.get('/api/users/:id', requireAuth, rateLimit('userget', 60, 10 * 60 * 1000), ah(async (req, res) => {
+  const u = (await db.query('SELECT * FROM users WHERE id=$1 AND verified', [req.params.id])).rows[0];
+  if (!u || u.id === req.uid) return res.status(404).json({ error: 'not_found' });
+  const peers = await extras.peerIds(req.uid);
+  const allow = await extras.allowedBy(req.uid);
+  res.json({ user: publicUser(extras.canView(req.uid, { id: u.id, visibility: u.visibility }, peers.has(u.id), allow) ? u : hidden(u)) });
+}));
+
 // Sabitle: sohbetin her üyesi tek bir mesaj sabitleyebilir; messageId=null sabitlemeyi kaldırır.
 app.put('/api/chats/:id/pin', requireAuth, ah(async (req, res) => {
   const chatId = req.params.id;
@@ -695,7 +748,7 @@ Object.assign(extras, require('./extras').mount({
   bannedIds, officialId,
 }));
 
-require('./ai').mount({ app, requireAuth, ah, rateLimit });
+require('./channels').mount({ app, requireAuth, ah, rateLimit, cleanText, pushTo, now, sockets });
 
 // ----- hata yönetimi -----
 app.use((req, res) => res.status(404).json({ error: 'not_found' }));
@@ -809,11 +862,21 @@ async function start({ port = process.env.PORT || 3000 } = {}) {
     db.query('DELETE FROM users WHERE verified=FALSE AND created_at < $1', [t - 24 * 3600e3]).catch(() => {});
   }, 3600e3);
   sweep.unref();
+  const expire = setInterval(async () => {
+    try {
+      const rows = (await db.query('DELETE FROM messages WHERE expires_at IS NOT NULL AND expires_at <= $1 RETURNING id, chat_id', [now()])).rows;
+      const by = {};
+      for (const r of rows) (by[r.chat_id] = by[r.chat_id] || []).push(r.id);
+      for (const [chatId, ids] of Object.entries(by)) pushTo(await memberIds(chatId), { type: 'messages_expired', chatId, ids });
+    } catch (_) { /* sonraki turda yeniden denenir */ }
+  }, parseInt(process.env.EXPIRE_SWEEP_MS, 10) || 20000);
+  expire.unref();
   await new Promise((resolve) => server.listen(port, resolve));
   return {
     server, port: server.address().port,
     close: async () => {
       clearInterval(sweep);
+      clearInterval(expire);
       for (const ws of wss.clients) ws.terminate();
       await new Promise((r) => wss.close(r));
       await new Promise((r) => server.close(r));

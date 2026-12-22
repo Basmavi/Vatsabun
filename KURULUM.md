@@ -167,6 +167,11 @@ Anahtar yoksa uygulama çalışır, yalnızca GIF seçici "anahtar eklenmemiş" 
 - `OFFICIAL_EMAILS` (varsayılan vatsabun.org@gmail.com): ban, her grupta otomatik yönetici, herkese duyuru. Mesajları OKUYAMAZ.
 - Tepkiler (`PUT /api/chats/:id/messages/:mid/reaction`) ve duyurular sunucuda düz metindir (E2E değil).
 
-## Vatsabun AI (v2.3)
-Render ortam değişkenleri: `GEMINI_API_KEY` (asıl), `GROQ_API_KEY` (yedek, isteğe bağlı), `GEMINI_MODEL`, `GROQ_MODEL` (isteğe bağlı).
-Anahtarlar sadece sunucuda durur. Sohbet sunucuda saklanmaz; metin Google/Groq'a gider (E2E değil).
+## v2.4 (yapay zeka kaldırıldı)
+Yapay zeka özelliği kaldırıldı; Render'daki `GEMINI_API_KEY`, `GROQ_API_KEY`, `GEMINI_MODEL`, `GROQ_MODEL` ve GitHub'daki `GEMINI_KEY` gizli anahtarını silebilirsin (kullanılmıyor).
+
+Yeni özellikler: anketler, kaybolan mesajlar (24 saat / 7 gün / 30 gün), sohbet kilidi (PIN yalnızca cihazda), konum paylaşımı, QR ile kişi ekleme, kanallar, çıkartma yapma, yıldızlı mesajlar (yalnızca cihazda).
+
+Gizlilik notu: mesaj içerikleri (anket sorusu/seçenekleri, konum dahil) uçtan uca şifrelidir. Ancak **anket oyları, tepkiler, duyurular ve kanal paylaşımları sunucuda düz metin** tutulur; kaybolan mesaj süresi de sunucuda bilinir. Kilitli sohbet listesi ve yıldızlar yalnızca telefondadır.
+
+Sunucuyu güncelledikten sonra Render'da yeniden dağıtım (deploy) yapılmalıdır; yeni tablolar ilk açılışta kendiliğinden oluşur.

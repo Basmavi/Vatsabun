@@ -71,6 +71,12 @@ fun InfoTab() {
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+        for ((ic, label, key) in listOf(Triple(G.STAR, "Yıldızlı mesajlar", "starred"), Triple(G.QR, "QR kodum / QR tara", "qr"))) {
+            Row(Modifier.fillMaxWidth().clickable { Nav.overlay = key }.padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Ic(ic, 22.dp); Spacer(Modifier.width(14.dp)); Text(label, fontSize = 16.sp)
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
         InfoRow("E-posta", me.email)
         InfoRow("Telefon (isteğe bağlı)", me.phone ?: "Eklenmedi")
 
