@@ -175,3 +175,11 @@ Yeni özellikler: anketler, kaybolan mesajlar (24 saat / 7 gün / 30 gün), sohb
 Gizlilik notu: mesaj içerikleri (anket sorusu/seçenekleri, konum dahil) uçtan uca şifrelidir. Ancak **anket oyları, tepkiler, duyurular ve kanal paylaşımları sunucuda düz metin** tutulur; kaybolan mesaj süresi de sunucuda bilinir. Kilitli sohbet listesi ve yıldızlar yalnızca telefondadır.
 
 Sunucuyu güncelledikten sonra Render'da yeniden dağıtım (deploy) yapılmalıdır; yeni tablolar ilk açılışta kendiliğinden oluşur.
+
+## v2.5
+Yeni: mesaj iletme, taslak, tek seferlik fotoğraf (birebir), zamanlanmış mesaj, kod mesajı, ortak yapılacaklar listesi, yuvarlak video mesajı, canlı konum.
+
+- Render'da yeniden dağıtım gerekir (yeni tablo ve sütunlar kendiliğinden oluşur).
+- Zamanlanmış mesajlar Render uyuyorsa sunucu uyanınca gider.
+- Liste işaretleri sunucuda düz numara olarak tutulur; madde metinleri şifrelidir.
+- Herkes v2.5'e güncellemeli; eski sürüm yeni mesaj türlerini göremez.

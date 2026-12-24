@@ -32,6 +32,7 @@ import java.util.UUID
 /** Uygulamanın tüm durumu ve iş mantığı. Compose durumu yalnızca ana iş parçacığında değiştirilir. */
 object Repo {
     const val MAX_FILE_BYTES = 25L * 1024 * 1024
+    const val VIDEO_NOTE = "videonote.mp4"
 
     lateinit var app: Application
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -331,6 +332,8 @@ object Repo {
         previewCache.clear()
         messages.clear()
         hasMore.clear()
+        LiveLocationService.stop(app)
+        Local.wipe()
         typing.clear()
         chats = emptyList()
         chatsLoaded = false
@@ -457,6 +460,8 @@ object Repo {
         editedAt = if (j.isNull("editedAt")) 0 else j.optDouble("editedAt", 0.0).toLong(),
         deletedAt = if (j.isNull("deletedAt")) 0 else j.optDouble("deletedAt", 0.0).toLong(),
         expiresAt = if (j.isNull("expiresAt")) 0 else j.optDouble("expiresAt", 0.0).toLong(),
+        once = j.optBoolean("once", false),
+        openedAt = if (j.isNull("openedAt")) 0 else j.optDouble("openedAt", 0.0).toLong(),
     )
 
     private fun parseChat(j: JSONObject): Chat {
@@ -569,7 +574,13 @@ object Repo {
                 val oa = j.getJSONArray("o")
                 PollInfo(j.optString("q"), (0 until oa.length()).map { oa.getString(it) }, j.optBoolean("multi", false))
             } else null
-            val loc = if (tt == "loc") LocInfo(j.getDouble("lat"), j.getDouble("lon")) else null
+            val loc = if (tt == "loc") LocInfo(j.getDouble("lat"), j.getDouble("lon"), j.optLong("until", 0)) else null
+            val code = if (tt == "code") j.optString("c") else null
+            val todo = if (tt == "todo") {
+                val ia = j.getJSONArray("o")
+                TodoInfo(j.optString("q"), (0 until ia.length()).map { ia.getString(it) })
+            } else null
+            val todoAdd = if (tt == "todoadd") TodoAdd(j.getInt("ref"), j.optString("x")) else null
             val file = if (tt == "file") {
                 FileInfo(
                     j.getString("id"), j.optString("name", "dosya"), j.optString("mime", "application/octet-stream"),
@@ -579,8 +590,9 @@ object Repo {
             Msg(
                 key = raw.clientId ?: "s${raw.id}", id = raw.id, chatId = raw.chatId, senderId = raw.senderId,
                 createdAt = raw.createdAt,
-                text = when { file != null -> null; poll != null -> "Anket: " + poll.q; loc != null -> "Konum"; else -> j.optString("text", "") },
-                file = file, status = 1, clientId = raw.clientId, poll = poll, loc = loc, expiresAt = raw.expiresAt,
+                text = when { file != null -> null; poll != null -> "Anket: " + poll.q; loc != null -> if (loc.until > 0) "Canlı konum" else "Konum"; code != null -> code; todo != null -> "Liste: " + todo.title; todoAdd != null -> "Listeye eklendi: " + todoAdd.text; else -> j.optString("text", "") },
+                file = file, status = 1, code = code, todo = todo, todoAdd = todoAdd, once = raw.once, openedAt = raw.openedAt,
+                clientId = raw.clientId, poll = poll, loc = loc, expiresAt = raw.expiresAt,
                 reply = j.optJSONObject("re")?.let { ReplyRef(it.optInt("id"), it.optString("who"), it.optString("text")) },
                 edited = raw.editedAt > 0,
             )
@@ -629,6 +641,8 @@ object Repo {
         val body = when {
             m.deleted -> "Bu mesaj silindi"
             m.undecryptable -> "Şifreli mesaj"
+            m.once -> "Tek seferlik fotoğraf"
+            file != null && file.name == VIDEO_NOTE -> "Görüntülü mesaj"
             file != null -> fileLabel(file)
             else -> m.text ?: ""
         }
@@ -699,6 +713,133 @@ object Repo {
         sendSpecial(chatId, body, Msg(cid, 0, chatId, self.id, System.currentTimeMillis(), "Konum", null, 0, clientId = cid, loc = LocInfo(lat, lon)))
     }
 
+    private fun special(chatId: String, body: JSONObject, make: (String, String) -> Msg): String? {
+        val self = me ?: return null
+        val cid = UUID.randomUUID().toString()
+        sendSpecial(chatId, body, make(cid, self.id))
+        return cid
+    }
+
+    fun sendCode(chatId: String, code: String) {
+        val c = code.trimEnd().take(20000)
+        if (c.isBlank()) return
+        special(chatId, JSONObject().put("t", "code").put("c", c)) { cid, uid ->
+            Msg(cid, 0, chatId, uid, System.currentTimeMillis(), c, null, 0, clientId = cid, code = c)
+        }
+    }
+
+    fun sendTodo(chatId: String, title: String, items: List<String>) {
+        val list = items.map { it.trim() }.filter { it.isNotEmpty() }.take(30)
+        if (title.isBlank() || list.isEmpty()) return
+        special(chatId, JSONObject().put("t", "todo").put("q", title.trim()).put("o", JSONArray(list))) { cid, uid ->
+            Msg(cid, 0, chatId, uid, System.currentTimeMillis(), "Liste: " + title.trim(), null, 0, clientId = cid, todo = TodoInfo(title.trim(), list))
+        }
+    }
+
+    /** Listeye madde ekleme ayrı bir şifreli mesajdır; istemci listeyle birleştirir. */
+    fun addTodo(chatId: String, ref: Int, text: String) {
+        val t = text.trim().take(120)
+        if (t.isEmpty() || ref <= 0) return
+        special(chatId, JSONObject().put("t", "todoadd").put("ref", ref).put("x", t)) { cid, uid ->
+            Msg(cid, 0, chatId, uid, System.currentTimeMillis(), "Listeye eklendi: $t", null, 0, clientId = cid, todoAdd = TodoAdd(ref, t))
+        }
+    }
+
+    private fun locBody(lat: Double, lon: Double, until: Long) = JSONObject().put("t", "loc").put("lat", lat).put("lon", lon).put("until", until)
+
+    /** Canlı konum başlatır; sunucudaki mesaj kimliğini döndürür (0 = gönderilemedi). */
+    suspend fun sendLiveLocation(chatId: String, lat: Double, lon: Double, until: Long): Int {
+        val self = me ?: return 0
+        val cid = UUID.randomUUID().toString()
+        upsert(chatId, Msg(cid, 0, chatId, self.id, System.currentTimeMillis(), "Canlı konum", null, 0, clientId = cid, loc = LocInfo(lat, lon, until)))
+        doSend(chatId, cid, locBody(lat, lon, until), "text")
+        return messages[chatId]?.find { it.clientId == cid }?.id ?: 0
+    }
+
+    /** Canlı konumu günceller. false: mesaj artık yok (silinmiş / süresi dolmuş). */
+    suspend fun updateLoc(chatId: String, msgId: Int, lat: Double, lon: Double, until: Long): Boolean {
+        val self = me ?: return false
+        val c = chatOf(chatId) ?: return false
+        val key = chatKey(c) ?: return false
+        return try {
+            val enc = withContext(Dispatchers.Default) { Crypto.encryptMessage(key, chatId, self.id, locBody(lat, lon, until).toString()) }
+            val res = withContext(io) { Api.request("PUT", "/api/chats/$chatId/messages/$msgId", JSONObject().put("iv", enc.iv).put("ct", enc.ct)) }
+            applyServerMessage(JSONObject(res.text).getJSONObject("message"))
+            true
+        } catch (e: Exception) {
+            !(e is ApiException && e.status in listOf(403, 404, 409))
+        }
+    }
+
+    /** Tek seferlik fotoğrafı açar: indirir, çözer (diske yazmaz), sunucuya "açıldı" der. */
+    suspend fun openOnce(chatId: String, m: Msg): ByteArray {
+        val f = m.file ?: throw IllegalStateException("Dosya yok")
+        val c = chatOf(chatId) ?: throw IllegalStateException("Sohbet bulunamadı")
+        val key = chatKey(c) ?: throw IllegalStateException("Sohbet anahtarı yok")
+        val plain = withContext(io) {
+            val blob = Api.request("GET", "/api/files/${f.id}").bytes
+            if (Crypto.sha512Hex(blob) != f.sha) throw IllegalStateException("Dosya bozulmuş.")
+            Crypto.decryptFile(key, chatId, blob)
+        }
+        val res = withContext(io) { Api.request("POST", "/api/chats/$chatId/messages/${m.id}/opened") }
+        applyServerMessage(JSONObject(res.text).getJSONObject("message"))
+        return plain
+    }
+
+    /** Zamanlanmış mesaj: şimdi şifrelenir, sunucu zamanı gelince gönderir. */
+    suspend fun schedule(chatId: String, text: String, at: Long) {
+        val self = me ?: return
+        val c = chatOf(chatId) ?: return
+        val key = chatKey(c) ?: throw IllegalStateException("Sohbet anahtarı yok")
+        val enc = withContext(Dispatchers.Default) { Crypto.encryptMessage(key, chatId, self.id, textBody(text.trim(), null).toString()) }
+        val body = JSONObject().put("clientId", UUID.randomUUID().toString()).put("iv", enc.iv).put("ct", enc.ct).put("sendAt", at)
+        withContext(io) { Api.request("POST", "/api/chats/$chatId/scheduled", body) }
+    }
+
+    /** (kimlik, metin, gönderim zamanı) */
+    suspend fun listScheduled(chatId: String): List<Triple<Int, String, Long>> {
+        val self = me ?: return emptyList()
+        val c = chatOf(chatId) ?: return emptyList()
+        val key = chatKey(c) ?: return emptyList()
+        val res = withContext(io) { Api.request("GET", "/api/chats/$chatId/scheduled") }
+        val a = JSONObject(res.text).getJSONArray("scheduled")
+        return (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            val text = try { JSONObject(Crypto.decryptMessage(key, chatId, self.id, o.getString("iv"), o.getString("ct"))).optString("text") } catch (e: Exception) { "?" }
+            Triple(o.getInt("id"), text, o.optDouble("sendAt", 0.0).toLong())
+        }
+    }
+
+    suspend fun cancelScheduled(chatId: String, id: Int) {
+        withContext(io) { Api.request("DELETE", "/api/chats/$chatId/scheduled/$id") }
+    }
+
+    /** Mesajı başka sohbete iletir (hedef sohbetin anahtarıyla yeniden şifrelenir). */
+    fun forward(fromChat: String, m: Msg, toChat: String) {
+        if (m.once || m.deleted || m.undecryptable || m.todoAdd != null) return
+        val file = m.file
+        val poll = m.poll
+        val loc = m.loc
+        val todo = m.todo
+        when {
+            poll != null -> sendPoll(toChat, poll.q, poll.options, poll.multi)
+            loc != null -> sendLocation(toChat, loc.lat, loc.lon)
+            m.code != null -> sendCode(toChat, m.code)
+            todo != null -> {
+                val extra = (messages[fromChat] ?: emptyList()).filter { it.todoAdd?.ref == m.id && !it.deleted }.mapNotNull { it.todoAdd?.text }
+                sendTodo(toChat, todo.title, todo.items + extra)
+            }
+            file != null -> scope.launch {
+                try {
+                    val src = fetchFile(fromChat, file)
+                    val tmp = withContext(io) { File(app.cacheDir, "fwd_" + System.currentTimeMillis()).also { src.copyTo(it, overwrite = true) } }
+                    sendFile(toChat, Uri.fromFile(tmp), dur = file.dur, nameOverride = file.name, mimeOverride = file.mime)
+                } catch (e: Exception) { notice = errorText(e) }
+            }
+            else -> m.text?.let { sendText(toChat, it) }
+        }
+    }
+
     /** Ankette oy ver (boş liste oyu geri çeker). */
     fun vote(chatId: String, m: Msg, options: List<Int>) {
         val self = me ?: return
@@ -731,7 +872,7 @@ object Repo {
     fun editMessage(chatId: String, m: Msg, newText: String) {
         val t = newText.trim()
         val self = me ?: return
-        if (t.isEmpty() || m.id == 0 || m.senderId != self.id || m.file != null || m.poll != null || m.loc != null) return
+        if (t.isEmpty() || m.id == 0 || m.senderId != self.id || m.file != null || m.special) return
         if (t == m.text) return
         val c = chatOf(chatId) ?: return
         val key = chatKey(c) ?: return
@@ -780,12 +921,12 @@ object Repo {
     fun retry(chatId: String, m: Msg) {
         val cid = m.clientId ?: return
         val t = m.text ?: return
-        if (m.poll != null || m.loc != null) return
+        if (m.special) return
         upsert(chatId, m.copy(status = 0))
         scope.launch { doSend(chatId, cid, textBody(t, m.reply), "text") }
     }
 
-    private suspend fun doSend(chatId: String, cid: String, body: JSONObject, kind: String) {
+    private suspend fun doSend(chatId: String, cid: String, body: JSONObject, kind: String, onceFile: String? = null) {
         val self = me ?: return
         val c = chatOf(chatId)
         val key = if (c != null) chatKey(c) else null
@@ -793,6 +934,7 @@ object Repo {
         try {
             val enc = withContext(Dispatchers.Default) { Crypto.encryptMessage(key, chatId, self.id, body.toString()) }
             val req = JSONObject().put("clientId", cid).put("iv", enc.iv).put("ct", enc.ct).put("kind", kind)
+            if (onceFile != null) req.put("once", onceFile)
             val res = withContext(io) { Api.request("POST", "/api/chats/$chatId/messages", req) }
             val raw = parseRaw(JSONObject(res.text).getJSONObject("message"))
             upsert(chatId, toMsg(raw))
@@ -808,7 +950,7 @@ object Repo {
         upsert(chatId, m.copy(status = 2))
     }
 
-    fun sendFile(chatId: String, uri: Uri, dur: Int = 0, nameOverride: String? = null, mimeOverride: String? = null) {
+    fun sendFile(chatId: String, uri: Uri, dur: Int = 0, nameOverride: String? = null, mimeOverride: String? = null, once: Boolean = false) {
         val self = me ?: return
         scope.launch {
             val cr = app.contentResolver
@@ -838,7 +980,7 @@ object Repo {
                 if (bytes.size > MAX_FILE_BYTES) { notice = "Dosya çok büyük (en fazla 25 MB)."; return@launch }
                 val placeholder = FileInfo("", name, mime, bytes.size.toLong(), "", dur)
                 Sounds.sent()
-                upsert(chatId, Msg(cid, 0, chatId, self.id, System.currentTimeMillis(), null, placeholder, 0, clientId = cid))
+                upsert(chatId, Msg(cid, 0, chatId, self.id, System.currentTimeMillis(), null, placeholder, 0, clientId = cid, once = once))
                 val blob = withContext(Dispatchers.Default) { Crypto.encryptFile(key, chatId, bytes) }
                 val sha = Crypto.sha512Hex(blob)
                 val up = withContext(io) {
@@ -848,7 +990,8 @@ object Repo {
                 val meta = JSONObject().put("t", "file").put("id", fileId).put("name", name)
                     .put("mime", mime).put("size", bytes.size.toLong()).put("sha", sha)
                 if (dur > 0) meta.put("dur", dur)
-                doSend(chatId, cid, meta, "file")
+                if (once) meta.put("once", true)
+                doSend(chatId, cid, meta, "file", if (once) fileId else null)
             } catch (e: Exception) {
                 messages[chatId]?.find { it.clientId == cid }?.let { upsert(chatId, it.copy(status = 2)) }
                 notice = errorText(e)
@@ -1107,7 +1250,7 @@ object Repo {
             }
             "channel_post", "channel_post_deleted", "channel_deleted" -> scope.launch { Channels.onEvent(j) }
             "banned" -> logout("Hesabın resmi hesap tarafından banlandı.")
-            "message_edit", "message_delete" -> scope.launch {
+            "message_edit", "message_delete", "message_opened" -> scope.launch {
                 val raw = parseRaw(j.getJSONObject("message"))
                 if (chatOf(raw.chatId) != null) applyServerMessage(j.getJSONObject("message"))
             }

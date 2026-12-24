@@ -200,11 +200,15 @@ fun LocBubble(m: Msg, onMenu: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Ic(G.LOC, 28.dp); Spacer(Modifier.width(8.dp))
             Column {
-                Text("Konum", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                val live = l.until > System.currentTimeMillis()
+                Text(if (l.until <= 0) "Konum" else if (live) "Canlı konum · " + fmtListTime(l.until) + " saatine kadar" else "Canlı konum (bitti)", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                 Text("%.5f, %.5f".format(l.lat, l.lon), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Text("Haritada aç", fontSize = 13.sp, color = BrandOrange, modifier = Modifier.padding(top = 4.dp))
+        if (m.id > 0 && LiveLocationService.activeMsgId == m.id) {
+            TextButton(onClick = { LiveLocationService.stop(ctx) }) { Text("Paylaşımı durdur") }
+        }
     }
 }
 
@@ -245,6 +249,8 @@ object ChatLock {
     }
 
     fun isLocked(id: String): Boolean { load(); return id in locked }
+    fun clear() { locked = emptySet(); loaded = false; Store.putString("locked_chats", null); Store.putString("lock_pin", null) }
+
     fun hasPin(): Boolean = !Store.getString("lock_pin").isNullOrEmpty()
 
     private fun hash(pin: String, salt: String): String =
@@ -367,6 +373,8 @@ object Starred {
     }
 
     fun ensureLoaded() = load()
+
+    fun clear() { items.clear(); loaded = false; Store.putString("starred", null) }
 }
 
 @Composable

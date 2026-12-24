@@ -199,9 +199,10 @@ private fun ChatRow(c: Chat, onClick: () -> Unit) {
                 if (isOfficialChat(c)) { Spacer(Modifier.width(4.dp)); VerifiedBadge(15.dp) }
             }
             Spacer(Modifier.height(2.dp))
+            val draft = Drafts.get(c.id)
             Text(
-                Repo.preview(c), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                if (draft.isNotEmpty()) "Taslak: $draft" else Repo.preview(c), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp,
+                color = if (draft.isNotEmpty()) BrandOrange else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Spacer(Modifier.width(8.dp))

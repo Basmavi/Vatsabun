@@ -57,6 +57,12 @@ object Store {
         }
     }
 
+    /** Cihaz anahtarıyla şifreli küçük değerler (taslaklar gibi). */
+    fun putSecret(k: String, v: String?) {
+        try { putString(k, v?.let { seal(it.toByteArray(Charsets.UTF_8)) }) } catch (_: Exception) { }
+    }
+    fun getSecret(k: String): String? = getString(k)?.let { open(it)?.toString(Charsets.UTF_8) }
+
     fun getString(k: String): String? = prefs.getString(k, null)
     fun putString(k: String, v: String?) { prefs.edit().apply { if (v == null) remove(k) else putString(k, v) }.apply() }
 

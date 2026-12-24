@@ -685,7 +685,7 @@ test('kaybolan mesajlar, anket oyu ve kimlikle kullanıcı', async () => {
   assert.equal(m1.expiresAt, null);
   // anket oyu
   assert.equal((await api('PUT', `/api/chats/${cid}/messages/${m1.id}/vote`, { token: b.token, body: { options: [1] } })).status, 200);
-  assert.equal((await api('PUT', `/api/chats/${cid}/messages/${m1.id}/vote`, { token: b.token, body: { options: [99] } })).status, 400);
+  assert.equal((await api('PUT', `/api/chats/${cid}/messages/${m1.id}/vote`, { token: b.token, body: { options: [100] } })).status, 400);
   let list = (await api('GET', `/api/chats/${cid}/messages`, { token: a.token })).json.messages;
   assert.deepEqual(list[0].votes, [{ userId: b.user.id, options: [1] }]);
   await api('PUT', `/api/chats/${cid}/messages/${m1.id}/vote`, { token: b.token, body: { options: [] } });
@@ -742,4 +742,43 @@ test('kanallar', async () => {
   assert.equal((await api('DELETE', `/api/channels/${id}`, { token: f.token })).status, 403);
   assert.equal((await api('DELETE', `/api/channels/${id}`, { token: o.token })).status, 200);
   assert.equal((await api('GET', `/api/channels/${id}/posts`, { token: o.token })).status, 404);
+});
+
+test('tek seferlik fotoğraf ve zamanlanmış mesaj', async () => {
+  const a = await signup('once-a@example.com', 'parolaA123', 'Bir', null);
+  const b = await signup('once-b@example.com', 'parolaB123', 'İki', null);
+  const { r, chatKey } = await openDirect(a, b);
+  const chatId = r.json.chatId;
+  // tek seferlik
+  const blob = Buffer.from('sifreli-veri');
+  const sha = require('crypto').createHash('sha512').update(blob).digest('hex');
+  const up = await api('POST', `/api/chats/${chatId}/files`, { token: a.token, raw: blob, headers: { 'content-type': 'application/octet-stream', 'x-sha512': sha } });
+  const fileId = up.json.fileId;
+  const enc = await P.encryptMessage(chatKey, chatId, a.user.id, { t: 'file', id: fileId, once: true });
+  const bad = await api('POST', `/api/chats/${chatId}/messages`, { token: b.token, body: { ...enc, kind: 'file', clientId: 'x1', once: fileId } });
+  assert.equal(bad.status, 400);
+  const sent = await api('POST', `/api/chats/${chatId}/messages`, { token: a.token, body: { ...enc, kind: 'file', clientId: 'x2', once: fileId } });
+  assert.equal(sent.status, 201);
+  const mid = sent.json.message.id;
+  assert.equal(sent.json.message.once, true);
+  assert.equal((await api('POST', `/api/chats/${chatId}/messages/${mid}/opened`, { token: a.token })).status, 409);
+  const op = await api('POST', `/api/chats/${chatId}/messages/${mid}/opened`, { token: b.token });
+  assert.equal(op.status, 200);
+  assert.ok(op.json.message.openedAt > 0);
+  assert.equal((await api('GET', `/api/files/${fileId}`, { token: b.token })).status, 404);
+  assert.equal((await api('POST', `/api/chats/${chatId}/messages/${mid}/opened`, { token: b.token })).status, 409);
+  // zamanlanmış
+  const m = await P.encryptMessage(chatKey, chatId, a.user.id, { t: 'text', text: 'sonra' });
+  const past = await api('POST', `/api/chats/${chatId}/scheduled`, { token: a.token, body: { ...m, clientId: 's0', sendAt: Date.now() - 1000 } });
+  assert.equal(past.status, 400);
+  const sc = await api('POST', `/api/chats/${chatId}/scheduled`, { token: a.token, body: { ...m, clientId: 's1', sendAt: Date.now() + 500 } });
+  assert.equal(sc.status, 201);
+  const later = await api('POST', `/api/chats/${chatId}/scheduled`, { token: a.token, body: { ...m, clientId: 's2', sendAt: Date.now() + 3600000 } });
+  assert.equal((await api('GET', `/api/chats/${chatId}/scheduled`, { token: b.token })).json.scheduled.length, 0);
+  await new Promise((res) => setTimeout(res, 1300));
+  const list = (await api('GET', `/api/chats/${chatId}/messages`, { token: b.token })).json.messages;
+  assert.ok(list.some((x) => x.clientId === 's1'));
+  assert.equal((await api('GET', `/api/chats/${chatId}/scheduled`, { token: a.token })).json.scheduled.length, 1);
+  await api('DELETE', `/api/chats/${chatId}/scheduled/${later.json.id}`, { token: a.token });
+  assert.equal((await api('GET', `/api/chats/${chatId}/scheduled`, { token: a.token })).json.scheduled.length, 0);
 });

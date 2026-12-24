@@ -40,6 +40,8 @@ data class RawMsg(
     val createdAt: Long,
     val editedAt: Long = 0,
     val deletedAt: Long = 0,
+    val once: Boolean = false,
+    val openedAt: Long = 0,
     val expiresAt: Long = 0,
 )
 
@@ -65,7 +67,8 @@ data class Msg(
     val edited: Boolean = false,
     val deleted: Boolean = false,
     val poll: PollInfo? = null,
-    val loc: LocInfo? = null,
+    val loc: LocInfo? = null, val code: String? = null, val todo: TodoInfo? = null, val todoAdd: TodoAdd? = null,
+    val once: Boolean = false, val openedAt: Long = 0,
     val expiresAt: Long = 0,
 )
 
@@ -73,7 +76,9 @@ data class Msg(
 data class PollInfo(val q: String, val options: List<String>, val multi: Boolean)
 
 /** Konum (şifreli mesaj yükünde). */
-data class LocInfo(val lat: Double, val lon: Double)
+data class LocInfo(val lat: Double, val lon: Double, val until: Long = 0)
+data class TodoInfo(val title: String, val items: List<String>)
+data class TodoAdd(val ref: Int, val text: String)
 
 data class Chat(
     val id: String,
@@ -101,3 +106,6 @@ sealed interface Screen {
     data object NewChat : Screen
     data object NewGroup : Screen
 }
+
+/** Düzenlenemeyen / tekrar metin olarak gönderilemeyen özel mesajlar. */
+val Msg.special: Boolean get() = poll != null || loc != null || code != null || todo != null || todoAdd != null

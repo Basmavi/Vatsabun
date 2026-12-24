@@ -86,6 +86,7 @@ const msgOut = (m) => ({
   id: m.id, chatId: m.chat_id, senderId: m.sender_id, clientId: m.client_id,
   iv: m.iv, ct: m.ct, kind: m.kind, createdAt: m.created_at,
   editedAt: m.edited_at || null, deletedAt: m.deleted_at || null, expiresAt: m.expires_at || null,
+  once: !!m.once_file, openedAt: m.opened_at || null,
 });
 
 async function getMember(chatId, uid) {
@@ -571,12 +572,20 @@ app.post('/api/chats/:id/messages', requireAuth, rateLimit('send', 600, 10 * 60 
   const kind = b.kind === 'file' ? 'file' : 'text';
   if (!isB64(b.iv, 32) || !isB64(b.ct, 200000)) return res.status(400).json({ error: 'invalid_message' });
   const clientId = typeof b.clientId === 'string' && b.clientId.length <= 64 ? b.clientId : null;
-  const ttl = ((await db.query('SELECT ttl FROM chats WHERE id=$1', [chatId])).rows[0] || {}).ttl || 0;
+  const chat = (await db.query('SELECT ttl, type FROM chats WHERE id=$1', [chatId])).rows[0] || {};
+  const ttl = chat.ttl || 0;
+  // Tek seferlik fotoğraf: yalnızca birebir sohbette, gönderenin kendi yüklediği dosya
+  let onceFile = null;
+  if (b.once !== undefined && b.once !== null) {
+    const f = typeof b.once === 'string' ? (await db.query('SELECT id FROM files WHERE id=$1 AND chat_id=$2 AND uploader=$3', [b.once, chatId, req.uid])).rows[0] : null;
+    if (!f || kind !== 'file' || chat.type === 'group') return res.status(400).json({ error: 'invalid_value' });
+    onceFile = f.id;
+  }
   const t0 = now();
   let row = (await db.query(
-    `INSERT INTO messages(chat_id,sender_id,client_id,iv,ct,kind,created_at,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+    `INSERT INTO messages(chat_id,sender_id,client_id,iv,ct,kind,created_at,expires_at,once_file) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
      ON CONFLICT (chat_id,sender_id,client_id) DO NOTHING RETURNING *`,
-    [chatId, req.uid, clientId, b.iv, b.ct, kind, t0, ttl > 0 ? t0 + ttl * 1000 : null])).rows[0];
+    [chatId, req.uid, clientId, b.iv, b.ct, kind, t0, ttl > 0 ? t0 + ttl * 1000 : null, onceFile])).rows[0];
   let duplicate = false;
   if (!row) {
     duplicate = true;
@@ -668,7 +677,7 @@ app.put('/api/chats/:id/messages/:mid/vote', requireAuth, rateLimit('vote', 300,
   if (!m) return res.status(404).json({ error: 'not_found' });
   if (m.deleted_at) return res.status(409).json({ error: 'deleted' });
   const opts = (req.body || {}).options;
-  if (!Array.isArray(opts) || opts.length > 12 || !opts.every((x) => Number.isInteger(x) && x >= 0 && x < 12)) return res.status(400).json({ error: 'invalid_value' });
+  if (!Array.isArray(opts) || opts.length > 100 || !opts.every((x) => Number.isInteger(x) && x >= 0 && x < 100)) return res.status(400).json({ error: 'invalid_value' });
   const uniq = [...new Set(opts)];
   await db.tx(async (q) => {
     await q('DELETE FROM poll_votes WHERE message_id=$1 AND user_id=$2', [mid, req.uid]);
@@ -677,6 +686,63 @@ app.put('/api/chats/:id/messages/:mid/vote', requireAuth, rateLimit('vote', 300,
   pushTo(await memberIds(chatId), { type: 'poll_vote', chatId, messageId: mid, userId: req.uid, options: uniq });
   res.json({ ok: true });
 }));
+
+// Tek seferlik fotoğraf açıldı: alıcı bir kez işaretler, dosya sunucudan silinir.
+app.post('/api/chats/:id/messages/:mid/opened', requireAuth, ah(async (req, res) => {
+  const chatId = req.params.id, mid = parseInt(req.params.mid, 10);
+  if (!(await getMember(chatId, req.uid)) || !(mid > 0)) return res.status(403).json({ error: 'forbidden' });
+  const row = (await db.query(
+    'UPDATE messages SET opened_at=$1 WHERE id=$2 AND chat_id=$3 AND sender_id<>$4 AND once_file IS NOT NULL AND opened_at IS NULL RETURNING *',
+    [now(), mid, chatId, req.uid])).rows[0];
+  if (!row) return res.status(409).json({ error: 'already_opened' });
+  await db.query('DELETE FROM files WHERE id=$1', [row.once_file]);
+  const out = msgOut(row);
+  pushTo(await memberIds(chatId), { type: 'message_opened', message: out });
+  res.json({ message: out });
+}));
+
+// ----- zamanlanmış mesajlar (içerik istemcide şifrelenir, sunucu yalnızca zamanı bilir) -----
+app.post('/api/chats/:id/scheduled', requireAuth, rateLimit('sched', 60, 10 * 60 * 1000), ah(async (req, res) => {
+  const chatId = req.params.id;
+  if (!(await getMember(chatId, req.uid))) return res.status(403).json({ error: 'forbidden' });
+  const b = req.body || {};
+  const at = Number(b.sendAt);
+  if (!isB64(b.iv, 32) || !isB64(b.ct, 200000) || typeof b.clientId !== 'string' || !b.clientId || b.clientId.length > 64) return res.status(400).json({ error: 'invalid_message' });
+  if (!(at > now() && at < now() + 366 * 24 * 3600e3)) return res.status(400).json({ error: 'invalid_value' });
+  const n = (await db.query('SELECT COUNT(*) AS n FROM scheduled WHERE sender_id=$1', [req.uid])).rows[0].n;
+  if (Number(n) >= 50) return res.status(429).json({ error: 'too_many_requests' });
+  const r = (await db.query('INSERT INTO scheduled(chat_id,sender_id,client_id,iv,ct,send_at) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id',
+    [chatId, req.uid, b.clientId, b.iv, b.ct, at])).rows[0];
+  res.status(201).json({ id: r.id });
+}));
+
+app.get('/api/chats/:id/scheduled', requireAuth, ah(async (req, res) => {
+  if (!(await getMember(req.params.id, req.uid))) return res.status(403).json({ error: 'forbidden' });
+  const rows = (await db.query('SELECT * FROM scheduled WHERE chat_id=$1 AND sender_id=$2 ORDER BY send_at', [req.params.id, req.uid])).rows;
+  res.json({ scheduled: rows.map((r) => ({ id: r.id, iv: r.iv, ct: r.ct, sendAt: Number(r.send_at) })) });
+}));
+
+app.delete('/api/chats/:id/scheduled/:sid', requireAuth, ah(async (req, res) => {
+  await db.query('DELETE FROM scheduled WHERE id=$1 AND chat_id=$2 AND sender_id=$3', [parseInt(req.params.sid, 10) || 0, req.params.id, req.uid]);
+  res.json({ ok: true });
+}));
+
+async function sendDueScheduled() {
+  const due = (await db.query('DELETE FROM scheduled WHERE send_at <= $1 RETURNING *', [now()])).rows;
+  due.sort((a, b) => a.send_at - b.send_at);
+  for (const s of due) {
+    if (!(await getMember(s.chat_id, s.sender_id))) continue;
+    const u = (await db.query('SELECT banned FROM users WHERE id=$1', [s.sender_id])).rows[0];
+    if (!u || u.banned) continue;
+    const ttl = ((await db.query('SELECT ttl FROM chats WHERE id=$1', [s.chat_id])).rows[0] || {}).ttl || 0;
+    const t = now();
+    const row = (await db.query(
+      `INSERT INTO messages(chat_id,sender_id,client_id,iv,ct,kind,created_at,expires_at) VALUES ($1,$2,$3,$4,$5,'text',$6,$7)
+       ON CONFLICT (chat_id,sender_id,client_id) DO NOTHING RETURNING *`,
+      [s.chat_id, s.sender_id, s.client_id, s.iv, s.ct, t, ttl > 0 ? t + ttl * 1000 : null])).rows[0];
+    if (row) pushTo(await memberIds(s.chat_id), { type: 'message', message: msgOut(row) });
+  }
+}
 
 // Kullanıcıyı kimliğiyle getir (QR ile kişi ekleme). Görünürlük ayarına uyar.
 app.get('/api/users/:id', requireAuth, rateLimit('userget', 60, 10 * 60 * 1000), ah(async (req, res) => {
@@ -863,6 +929,7 @@ async function start({ port = process.env.PORT || 3000 } = {}) {
   }, 3600e3);
   sweep.unref();
   const expire = setInterval(async () => {
+    sendDueScheduled().catch((e) => console.error('scheduled', e.message));
     try {
       const rows = (await db.query('DELETE FROM messages WHERE expires_at IS NOT NULL AND expires_at <= $1 RETURNING id, chat_id', [now()])).rows;
       const by = {};

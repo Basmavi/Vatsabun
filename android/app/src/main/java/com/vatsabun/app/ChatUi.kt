@@ -67,6 +67,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -82,9 +84,16 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    var input by remember { mutableStateOf("") }
+    var input by remember(chatId) { mutableStateOf(Drafts.get(chatId)) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val msgs = (Repo.messages[chatId] ?: emptyList()).filter { it.expiresAt == 0L || it.expiresAt > now }
+    var showCode by remember { mutableStateOf(false) }
+    var showTodo by remember { mutableStateOf(false) }
+    var showSchedule by remember { mutableStateOf(false) }
+    var showVideoNote by remember { mutableStateOf(false) }
+    var showLocMenu by remember { mutableStateOf(false) }
+    var forwardMsg by remember { mutableStateOf<Msg?>(null) }
+    var liveMinutes by remember { mutableStateOf(0) }
 
     DisposableEffect(chatId) {
         Repo.openChatId = chatId
@@ -122,11 +131,38 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
             catch (e: Exception) { Repo.notice = errorText(e) }
         }
     }
+    // Taslak: yazdıkça (kısa gecikmeyle) ve sohbetten çıkarken kaydedilir; mesaj düzenlerken kaydedilmez
+    val draftNow = androidx.compose.runtime.rememberUpdatedState(input)
+    val editingNow = androidx.compose.runtime.rememberUpdatedState(editing != null)
+    LaunchedEffect(chatId, input) { delay(400); if (editing == null) Drafts.set(chatId, input) }
+    DisposableEffect(chatId) { onDispose { if (!editingNow.value) Drafts.set(chatId, draftNow.value) } }
+
+    val oncePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                val bytes = Extra.prepareImage(uri, 1600, 85)
+                val f = java.io.File(ctx.cacheDir, "once_" + System.currentTimeMillis() + ".jpg").apply { writeBytes(bytes) }
+                Repo.sendFile(chatId, Uri.fromFile(f), nameOverride = "Tek seferlik.jpg", mimeOverride = "image/jpeg", once = true)
+            } catch (e: Exception) { Repo.notice = errorText(e) }
+        }
+    }
+    val camPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        if (r.values.all { it }) showVideoNote = true else Repo.notice = "Görüntülü mesaj için kamera ve mikrofon izni gerekli."
+    }
     val sendLoc = {
+        val minutes = liveMinutes
         Repo.notice = "Konum alınıyor…"
         Loc.fetch(ctx) { l ->
             if (l == null) Repo.notice = "Konum alınamadı. Konum servisini açıp tekrar dene."
-            else { Repo.notice = null; Repo.sendLocation(chatId, l.latitude, l.longitude) }
+            else {
+                Repo.notice = null
+                if (minutes == 0) Repo.sendLocation(chatId, l.latitude, l.longitude)
+                else scope.launch {
+                    val until = System.currentTimeMillis() + minutes * 60_000L
+                    val id = Repo.sendLiveLocation(chatId, l.latitude, l.longitude, until)
+                    if (id > 0) LiveLocationService.start(ctx.applicationContext, chatId, id, until)
+                }
+            }
         }
     }
     val locPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
@@ -408,13 +444,41 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
         onClose = { showPoll = false },
     )
 
+    if (showCode) CodeDialog(input, onSend = { showCode = false; input = ""; Repo.sendCode(chatId, it) }, onClose = { showCode = false })
+    if (showTodo) TodoCreateDialog(onSend = { t, l -> showTodo = false; Repo.sendTodo(chatId, t, l) }, onClose = { showTodo = false })
+    if (showSchedule) ScheduleDialog(chatId, input, onScheduled = { showSchedule = false; input = "" }, onClose = { showSchedule = false })
+    if (showVideoNote) VideoNoteRecorder(
+        onDone = { f -> showVideoNote = false; Repo.sendFile(chatId, Uri.fromFile(f), nameOverride = Repo.VIDEO_NOTE, mimeOverride = "video/mp4") },
+        onClose = { showVideoNote = false },
+    )
+    forwardMsg?.let { fm -> ForwardDialog(chatId, fm) { forwardMsg = null } }
+    if (showLocMenu) AlertDialog(
+        onDismissRequest = { showLocMenu = false },
+        title = { Text("Konum paylaş") },
+        text = {
+            Column {
+                for ((label, min) in listOf("Şimdiki konumum" to 0, "Canlı konum · 15 dakika" to 15, "Canlı konum · 1 saat" to 60)) {
+                    Text(label, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().clickable {
+                        showLocMenu = false
+                        liveMinutes = min
+                        val ok = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                            ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        if (ok) sendLoc() else locPerm.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                    }.padding(vertical = 12.dp))
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = { showLocMenu = false }) { Text("Vazgeç") } },
+    )
+
     // Ek menüsü
     if (showAttach) {
         AlertDialog(
             onDismissRequest = { showAttach = false },
             title = { Text("Ne göndermek istersin?") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     for ((ic, label, mime) in listOf(
                         Triple(G.IMAGE, "Fotoğraf", "image/*"), Triple(G.VIDEO, "Video", "video/*"),
                         Triple(G.MUSIC, "Müzik / ses", "audio/*"), Triple(G.DOC, "Belge / diğer dosya", "*/*"),
@@ -438,11 +502,12 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                     }
                     for ((ic, label, act) in listOf(
                         Triple(G.POLL, "Anket", { showPoll = true }),
-                        Triple(G.LOC, "Konum", {
-                            val ok = androidx.core.content.ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-                                androidx.core.content.ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                            if (ok) sendLoc() else locPerm.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                        }),
+                        Triple(G.LOC, "Konum", { showLocMenu = true }),
+                        Triple(G.IMAGE, "Tek seferlik fotoğraf", { if (chat.isGroup) { Repo.notice = "Tek seferlik fotoğraf yalnızca birebir sohbette." } else { oncePicker.launch("image/*") }; Unit }),
+                        Triple(G.VIDEO, "Görüntülü mesaj", { camPerm.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) }),
+                        Triple(G.DOC, "Kod", { showCode = true }),
+                        Triple(G.CHECK, "Yapılacaklar listesi", { showTodo = true }),
+                        Triple(G.CLOCK, "Mesajı zamanla", { showSchedule = true }),
                         Triple(G.IMAGE, "Çıkartma yap", { stickerPicker.launch("image/*") }),
                     )) {
                         Row(
@@ -498,13 +563,16 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                     }
                     if (m.id > 0) item(G.REPLY, "Yanıtla") { editing = null; replyTo = m }
                     if (m.text != null) item(G.COPY, "Kopyala") { clipboard.setText(AnnotatedString(m.text)); Repo.notice = "Kopyalandı." }
-                    if (mine && m.id > 0 && m.text != null && m.poll == null && m.loc == null) item(G.EDIT, "Düzenle") { replyTo = null; editing = m; input = m.text }
+                    if (mine && m.id > 0 && m.text != null && !m.special) item(G.EDIT, "Düzenle") { replyTo = null; editing = m; input = m.text }
                     if (m.id > 0 && m.text != null && !m.deleted) {
                         val st = Starred.has(chatId, m.id)
                         item(if (st) G.STAR_ON else G.STAR, if (st) "Yıldızı kaldır" else "Yıldızla") { Starred.toggle(chat, m) }
                     }
+                    if (m.id > 0 && !m.deleted && !m.undecryptable && !m.once && m.todoAdd == null) {
+                        item(G.REPLY, "İlet") { forwardMsg = m }
+                    }
                     if (m.id > 0) item(G.PIN, if (pinnedNow) "Sabitlemeyi kaldır" else "Sabitle") { Repo.pinMessage(chatId, if (pinnedNow) null else m.id) }
-                    if (mine && m.id > 0) item(G.TRASH, "Herkesten sil") { confirmDelete = m }
+                    if (mine && m.id > 0 && m.todoAdd == null) item(G.TRASH, "Herkesten sil") { confirmDelete = m }
                 }
             },
             confirmButton = {},
@@ -579,6 +647,10 @@ private fun MsgBubbleBody(c: Chat, m: Msg, bg: Color, onFile: (FileInfo) -> Unit
                         Ic(G.LOCK, 16.dp, MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.width(6.dp))
                         Text("Bu mesaj çözülemedi", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
                     }
+                    m.once -> OnceBubble(c.id, m, onMenu)
+                    m.code != null -> CodeBubble(m.code, onMenu)
+                    m.todo != null -> TodoBubble(c.id, m, onMenu)
+                    file != null && file.name == Repo.VIDEO_NOTE -> VideoNoteBubble(c.id, file, onMenu)
                     m.poll != null -> PollBubble(c.id, m)
                     m.loc != null -> LocBubble(m, onMenu)
                     file != null && file.id.isNotEmpty() && file.mime.startsWith("image/") ->

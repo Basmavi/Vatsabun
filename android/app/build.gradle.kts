@@ -19,7 +19,7 @@ android {
         targetSdk = 34
         // Zamana bağlı: workflow sayacı sıfırlansa bile sürüm kodu hep artar (aksi halde "paket geçersiz" / düşürme hatası olur)
         versionCode = (System.currentTimeMillis() / 60000L).toInt()
-        versionName = "2.4"
+        versionName = "2.5"
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"${prop("SERVER_URL", "https://vatsabun.example.com")}\"")
         buildConfigField("int", "BUILD_NUMBER", prop("BUILD_NUMBER", "1"))
         buildConfigField("String", "KLIPY_KEY", "\"${prop("KLIPY_KEY", "")}\"")
@@ -68,6 +68,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")  // QR tarama
+    for (m in listOf("camera-camera2", "camera-lifecycle", "camera-video", "camera-view")) {
+        implementation("androidx.camera:$m:1.3.4")  // yuvarlak video mesajı
+    }
     implementation("com.google.zxing:core:3.5.3")                    // QR üretme
     implementation("io.getstream:stream-webrtc-android:1.3.8")  // sesli/görüntülü arama (WebRTC)
     implementation("io.coil-kt:coil-compose:2.7.0")  // görsel/GIF gösterimi
