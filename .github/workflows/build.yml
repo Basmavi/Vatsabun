@@ -77,18 +77,16 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.BN }}
-          name: Vatsabun v2.4 (build ${{ env.BN }})
+          name: Vatsabun v2.5 (build ${{ env.BN }})
           body: |
-            ## What's new in v2.4
-            - **Polls**: create a poll in any chat or group and vote (single or multiple choice).
-            - **Disappearing messages**: set 24 hours, 7 days or 30 days per chat (group admins only in groups).
-            - **Chat lock**: hide a chat behind a PIN; open it from "Locked chats" in the chat list.
-            - **Location sharing**: send your current location and open it in a map app.
-            - **QR contact add**: show your QR code and scan a friend's to start a chat.
-            - **Channels**: one-way broadcast channels you can create, discover and follow (not end-to-end encrypted).
-            - **Stickers**: turn any photo into a square sticker and send it.
-            - **Starred messages**: star messages and find them in one place (stored on this device only).
-            - Emoji reactions, official admin tools and a refreshed input bar from v2.2.
-            - The AI assistant was removed.
-            - Fixed: app update install error on some devices.
+            ## What's new in v2.5
+            - **Forward messages** to another chat.
+            - **Drafts**: unsent text is kept and shown in the chat list.
+            - **View-once photos** (one-to-one chats): deleted from the server when opened; screenshots are blocked in the viewer.
+            - **Scheduled messages**: encrypted on your phone, delivered by the server at the chosen time.
+            - **Code messages** with colouring and one-tap copy.
+            - **Shared to-do lists**: everyone in the chat can add and tick items.
+            - **Round video messages** (up to 30 seconds).
+            - **Live location** for 15 minutes or 1 hour.
+            - Everyone in a chat should update to v2.5 to see the new message types.
           files: Vatsabun.apk
