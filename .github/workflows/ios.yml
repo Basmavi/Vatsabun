@@ -7,54 +7,553 @@ jobs:
   ipa:
     runs-on: macos-15
     steps:
-      - name: Write sources
+      - name: Write core
         run: |
-          mkdir -p Payload/Vatsabun.app
-          cat > App.swift <<'SWIFT'
-          import SwiftUI
+          cat > Core.swift <<'SWIFT'
+          import Foundation
+          import CryptoKit
+          import CommonCrypto
+          import Security
 
-          @main
-          struct VatsabunApp: App {
-              var body: some Scene {
-                  WindowGroup { ContentView() }
+          let server = "https://vatsabun.onrender.com"
+
+          struct Failure: LocalizedError {
+              let message: String
+              var status: Int = 0
+              var errorDescription: String? { message }
+          }
+
+          // MARK: - Sifreleme (Android ile ayni protokol, bkz. PROTOCOL.md)
+          enum Crypto {
+              static func pbkdf2(_ password: String, _ salt: Data, _ length: Int) throws -> Data {
+                  var out = [UInt8](repeating: 0, count: length)
+                  let s = [UInt8](salt)
+                  let status = CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), password, password.utf8.count,
+                                                    s, s.count, CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA512),
+                                                    100_000, &out, length)
+                  if status != 0 { throw Failure(message: "Anahtar türetilemedi") }
+                  return Data(out)
+              }
+
+              static func authSecret(_ email: String, _ password: String) throws -> String {
+                  let salt = Data(("vatsabun:auth:v2:" + email).utf8)
+                  return try pbkdf2(password, salt, 64).map { String(format: "%02x", $0) }.joined()
+              }
+
+              static func open(_ key: SymmetricKey, _ iv: Data, _ ct: Data, _ aad: Data) throws -> Data {
+                  if ct.count < 16 { throw Failure(message: "Kısa veri") }
+                  let box = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: iv), ciphertext: ct.dropLast(16), tag: ct.suffix(16))
+                  return try AES.GCM.open(box, using: key, authenticating: aad)
+              }
+
+              static func unwrapPrivateKey(_ password: String, _ wrapped: String) throws -> P384.KeyAgreement.PrivateKey {
+                  let p = wrapped.split(separator: ".").map(String.init)
+                  guard p.count == 4, p[0] == "v2",
+                        let salt = Data(base64Encoded: p[1]), let iv = Data(base64Encoded: p[2]), let ct = Data(base64Encoded: p[3])
+                  else { throw Failure(message: "Geçersiz anahtar yedeği") }
+                  let kek = SymmetricKey(data: try pbkdf2(password, salt, 32))
+                  return try privateKey(try open(kek, iv, ct, Data()))
+              }
+
+              static func privateKey(_ pkcs8: Data) throws -> P384.KeyAgreement.PrivateKey {
+                  if let k = try? P384.KeyAgreement.PrivateKey(derRepresentation: pkcs8) { return k }
+                  // PKCS#8 icinden 48 baytlik gizli sayiyi elle al
+                  let b = [UInt8](pkcs8)
+                  var i = 0
+                  while i + 5 < b.count {
+                      if b[i] == 2, b[i + 1] == 1, b[i + 2] == 1, b[i + 3] == 4 {
+                          let n = Int(b[i + 4])
+                          if n <= 48, n > 40, i + 5 + n <= b.count {
+                              let raw = [UInt8](repeating: 0, count: 48 - n) + b[(i + 5)..<(i + 5 + n)]
+                              return try P384.KeyAgreement.PrivateKey(rawRepresentation: Data(raw))
+                          }
+                      }
+                      i += 1
+                  }
+                  throw Failure(message: "Özel anahtar okunamadı")
+              }
+
+              static func unwrapChatKey(_ priv: P384.KeyAgreement.PrivateKey, _ wrapperPub: String, _ wrapped: String) throws -> SymmetricKey {
+                  guard let spki = Data(base64Encoded: wrapperPub), let all = Data(base64Encoded: wrapped), all.count > 28
+                  else { throw Failure(message: "Geçersiz sohbet anahtarı") }
+                  let pub = try P384.KeyAgreement.PublicKey(derRepresentation: spki)
+                  let shared = try priv.sharedSecretFromKeyAgreement(with: pub)
+                  let kw = shared.hkdfDerivedSymmetricKey(using: SHA512.self, salt: Data(count: 64),
+                                                          sharedInfo: Data("vatsabun:keywrap:v2".utf8), outputByteCount: 32)
+                  let raw = try open(kw, Data(all.prefix(12)), Data(all.dropFirst(12)), Data())
+                  return SymmetricKey(data: raw)
+              }
+
+              static func encrypt(_ key: SymmetricKey, _ chatId: String, _ sender: String, _ plain: Data) throws -> (String, String) {
+                  let box = try AES.GCM.seal(try G5B.pack(plain), using: key, authenticating: Data("\(chatId)|\(sender)".utf8))
+                  return (Data(box.nonce).base64EncodedString(), (box.ciphertext + box.tag).base64EncodedString())
+              }
+
+              static func decrypt(_ key: SymmetricKey, _ chatId: String, _ sender: String, _ iv: String, _ ct: String) throws -> Data {
+                  guard let i = Data(base64Encoded: iv), let c = Data(base64Encoded: ct) else { throw Failure(message: "Bozuk mesaj") }
+                  return try G5B.unpack(try open(key, i, c, Data("\(chatId)|\(sender)".utf8)))
               }
           }
 
-          struct ContentView: View {
-              @State private var result = "Henüz denenmedi"
-              @State private var busy = false
+          // MARK: - G5B katmani: zstd(2) -> '0'/'1' dizisi -> ters -> SHA-512 + dizi
+          enum G5B {
+              static func pack(_ plain: Data) throws -> Data {
+                  let input = [UInt8](plain)
+                  var z = [UInt8](repeating: 0, count: ZSTD_compressBound(input.count))
+                  let cap = z.count
+              let n = ZSTD_compress(&z, cap, input, input.count, 2)
+                  if ZSTD_isError(n) != 0 { throw Failure(message: "Sıkıştırılamadı") }
+                  var bits = [UInt8]()
+                  bits.reserveCapacity(n * 8)
+                  for byte in z[0..<n] {
+                      for k in 0..<8 { bits.append(48 + ((byte >> UInt8(7 - k)) & 1)) }
+                  }
+                  bits.reverse()
+                  let body = Data(bits)
+                  return Data(SHA512.hash(data: body)) + body
+              }
+
+              static func unpack(_ payload: Data) throws -> Data {
+                  let bad = Failure(message: "Mesaj çözülemedi")
+                  if payload.count < 64 { throw bad }
+                  let body = Data(payload.dropFirst(64))
+                  if Data(SHA512.hash(data: body)) != Data(payload.prefix(64)) || body.count % 8 != 0 { throw bad }
+                  let bits = [UInt8](body.reversed())
+                  var z = [UInt8](repeating: 0, count: bits.count / 8)
+                  for i in 0..<z.count {
+                      var v: UInt8 = 0
+                      for k in 0..<8 { v = (v << 1) | (bits[i * 8 + k] == 49 ? 1 : 0) }
+                      z[i] = v
+                  }
+                  let size = ZSTD_getFrameContentSize(z, z.count)
+                  if size == 0 || size > 8_000_000 { throw bad }
+                  var out = [UInt8](repeating: 0, count: Int(size))
+                  let cap = out.count
+              let n = ZSTD_decompress(&out, cap, z, z.count)
+                  if ZSTD_isError(n) != 0 { throw bad }
+                  return Data(out[0..<n])
+              }
+          }
+
+          // MARK: - Sunucu
+          func api(_ method: String, _ path: String, token: String? = nil, body: [String: Any]? = nil) async throws -> (Int, [String: Any]) {
+              var req = URLRequest(url: URL(string: server + path)!)
+              req.httpMethod = method
+              req.timeoutInterval = 70 // Render uyuyorsa uyanmasi surebilir
+              if let t = token { req.setValue("Bearer " + t, forHTTPHeaderField: "Authorization") }
+              if let b = body {
+                  req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                  req.httpBody = try JSONSerialization.data(withJSONObject: b)
+              }
+              let (data, res) = try await URLSession.shared.data(for: req)
+              let status = (res as? HTTPURLResponse)?.statusCode ?? 0
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+              if status >= 400 {
+                  let code = json["error"] as? String ?? "\(status)"
+                  let text: String
+                  switch code {
+                  case "wrong_credentials": text = "E-posta ya da parola yanlış."
+                  case "not_verified": text = "Hesap doğrulanmamış. Android uygulamasından doğrula."
+                  case "banned": text = "Bu hesap banlanmış."
+                  case "too_many_requests": text = "Çok fazla deneme. Biraz bekle."
+                  default: text = "Sunucu hatası: " + code
+                  }
+                  throw Failure(message: text, status: status)
+              }
+              return (status, json)
+          }
+
+          // MARK: - Anahtarlik (calismazsa oturum yalnizca bellekte kalir)
+          enum Keychain {
+              private static var query: [String: Any] {
+                  [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "vatsabun", kSecAttrAccount as String: "session"]
+              }
+              static func save(_ data: Data) {
+                  SecItemDelete(query as CFDictionary)
+                  var q = query
+                  q[kSecValueData as String] = data
+                  q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+                  SecItemAdd(q as CFDictionary, nil)
+              }
+              static func load() -> Data? {
+                  var q = query
+                  q[kSecReturnData as String] = true
+                  var out: AnyObject?
+                  return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
+              }
+              static func clear() { SecItemDelete(query as CFDictionary) }
+          }
+          SWIFT
+
+      - name: Write app
+        run: |
+          cat > App.swift <<'SWIFT'
+          import SwiftUI
+          import CryptoKit
+
+          struct Chat: Identifiable {
+              let id: String
+              let title: String
+              let isGroup: Bool
+              let preview: String
+              let unread: Int
+              let key: SymmetricKey?
+              let names: [String: String]
+          }
+
+          struct Message: Identifiable {
+              let id: Int
+              let sender: String
+              let text: String
+              let time: Date
+          }
+
+          /// Cozulmus yuku ekranda gosterilecek metne cevirir.
+          func describe(_ data: Data) -> String {
+              guard let j = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return "?" }
+              let t = j["t"] as? String ?? ""
+              switch t {
+              case "text": return j["text"] as? String ?? ""
+              case "file":
+                  if j["once"] as? Bool == true { return "[Tek seferlik fotoğraf]" }
+                  return "[Dosya] " + (j["name"] as? String ?? "")
+              case "poll": return "[Anket] " + (j["q"] as? String ?? "")
+              case "loc":
+                  let lat = (j["lat"] as? NSNumber)?.doubleValue ?? 0
+                  let lon = (j["lon"] as? NSNumber)?.doubleValue ?? 0
+                  return String(format: "[Konum] %.5f, %.5f", lat, lon)
+              case "code": return j["c"] as? String ?? ""
+              case "todo": return "[Liste] " + (j["q"] as? String ?? "") + "\n" + ((j["o"] as? [String]) ?? []).map { "- " + $0 }.joined(separator: "\n")
+              case "todoadd": return "[Listeye eklendi] " + (j["x"] as? String ?? "")
+              default: return "[Bu mesaj türü henüz desteklenmiyor]"
+              }
+          }
+
+          func messageText(_ m: [String: Any], _ chatId: String, _ key: SymmetricKey?) -> String {
+              if m["deletedAt"] is NSNumber, (m["deletedAt"] as! NSNumber).doubleValue > 0 { return "Bu mesaj silindi" }
+              guard let key = key, let sender = m["senderId"] as? String,
+                    let iv = m["iv"] as? String, let ct = m["ct"] as? String,
+                    let plain = try? Crypto.decrypt(key, chatId, sender, iv, ct)
+              else { return "Bu mesaj çözülemedi" }
+              return describe(plain)
+          }
+
+          @MainActor
+          final class Store: ObservableObject {
+              @Published var myId: String?
+              @Published var chats: [Chat] = []
+              @Published var messages: [String: [Message]] = [:]
+              @Published var error = ""
+              @Published var busy = false
+              @Published var challenge: String?
+
+              private var token = ""
+              private var priv: P384.KeyAgreement.PrivateKey?
+              private var password = ""
+              private var keys: [String: SymmetricKey] = [:]
+
+              init() {
+                  guard let data = Keychain.load(),
+                        let j = (try? JSONSerialization.jsonObject(with: data)) as? [String: String],
+                        let t = j["token"], let id = j["id"], let p = j["priv"], let raw = Data(base64Encoded: p),
+                        let k = try? P384.KeyAgreement.PrivateKey(rawRepresentation: raw)
+                  else { return }
+                  token = t
+                  priv = k
+                  myId = id
+              }
+
+              func login(_ email: String, _ pass: String) async {
+                  busy = true
+                  error = ""
+                  defer { busy = false }
+                  do {
+                      let mail = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                      let secret = try await Task.detached { try Crypto.authSecret(mail, pass) }.value
+                      let (status, j) = try await api("POST", "/api/auth/login", body: ["email": mail, "password": secret])
+                      password = pass
+                      if status == 202 {
+                          challenge = j["challengeId"] as? String
+                          return
+                      }
+                      try await finish(j)
+                  } catch { self.error = error.localizedDescription }
+              }
+
+              func confirm(_ emailCode: String, _ phoneCode: String) async {
+                  busy = true
+                  error = ""
+                  defer { busy = false }
+                  do {
+                      var body: [String: Any] = ["challengeId": challenge ?? "", "emailCode": emailCode]
+                      if !phoneCode.isEmpty { body["phoneCode"] = phoneCode }
+                      let (_, j) = try await api("POST", "/api/auth/login/2fa", body: body)
+                      try await finish(j)
+                      challenge = nil
+                  } catch { self.error = error.localizedDescription }
+              }
+
+              private func finish(_ j: [String: Any]) async throws {
+                  guard let t = j["token"] as? String, let user = j["user"] as? [String: Any], let id = user["id"] as? String,
+                        let enc = j["encPrivateKey"] as? String
+                  else { throw Failure(message: "Sunucu cevabı anlaşılamadı") }
+                  let pass = password
+                  let k = try await Task.detached { try Crypto.unwrapPrivateKey(pass, enc) }.value
+                  password = ""
+                  token = t
+                  priv = k
+                  myId = id
+                  let saved = ["token": t, "id": id, "priv": k.rawRepresentation.base64EncodedString()]
+                  if let d = try? JSONSerialization.data(withJSONObject: saved) { Keychain.save(d) }
+              }
+
+              func logout() {
+                  Keychain.clear()
+                  token = ""
+                  priv = nil
+                  keys = [:]
+                  chats = []
+                  messages = [:]
+                  challenge = nil
+                  myId = nil
+              }
+
+              private func handle(_ e: Error) {
+                  if let f = e as? Failure, f.status == 401 { logout() }
+                  if e is CancellationError || (e as? URLError)?.code == .cancelled { return }
+                  error = e.localizedDescription
+              }
+
+              func loadChats() async {
+                  guard let me = myId, let priv = priv else { return }
+                  do {
+                      let (_, j) = try await api("GET", "/api/chats", token: token)
+                      let list = j["chats"] as? [[String: Any]] ?? []
+                      var out: [Chat] = []
+                      for c in list {
+                          guard let id = c["id"] as? String else { continue }
+                          let members = c["members"] as? [[String: Any]] ?? []
+                          var names: [String: String] = [:]
+                          for m in members { if let u = m["id"] as? String { names[u] = m["name"] as? String ?? "?" } }
+                          if keys[id] == nil, let wrapped = c["wrappedKey"] as? String {
+                              let by = c["wrappedBy"] as? String ?? ""
+                              let pub = c["wrappedByPublicKey"] as? String
+                                  ?? members.first(where: { $0["id"] as? String == by })?["publicKey"] as? String
+                              if let pub = pub { keys[id] = try? Crypto.unwrapChatKey(priv, pub, wrapped) }
+                          }
+                          let isGroup = c["type"] as? String == "group"
+                          let other = names.first(where: { $0.key != me })?.value ?? "Sohbet"
+                          let last = c["lastMessage"] as? [String: Any]
+                          out.append(Chat(id: id,
+                                          title: isGroup ? (c["name"] as? String ?? "Grup") : other,
+                                          isGroup: isGroup,
+                                          preview: last.map { messageText($0, id, keys[id]) } ?? "",
+                                          unread: (c["unread"] as? NSNumber)?.intValue ?? 0,
+                                          key: keys[id],
+                                          names: names))
+                      }
+                      chats = out
+                      error = ""
+                  } catch { handle(error) }
+              }
+
+              func loadMessages(_ chat: Chat) async {
+                  do {
+                      let (_, j) = try await api("GET", "/api/chats/\(chat.id)/messages", token: token)
+                      let list = j["messages"] as? [[String: Any]] ?? []
+                      let out = list.compactMap { m -> Message? in
+                          guard let id = (m["id"] as? NSNumber)?.intValue else { return nil }
+                          let ms = (m["createdAt"] as? NSNumber)?.doubleValue ?? 0
+                          return Message(id: id, sender: m["senderId"] as? String ?? "", text: messageText(m, chat.id, chat.key),
+                                         time: Date(timeIntervalSince1970: ms / 1000))
+                      }.sorted { $0.id < $1.id }
+                      let isNew = out.last?.id != messages[chat.id]?.last?.id
+                      messages[chat.id] = out
+                      error = ""
+                      if isNew, let last = out.last {
+                          _ = try await api("POST", "/api/chats/\(chat.id)/read", token: token, body: ["upTo": last.id])
+                      }
+                  } catch { handle(error) }
+              }
+
+              func send(_ chat: Chat, _ text: String) async -> Bool {
+                  guard let me = myId, let key = chat.key else {
+                      error = "Sohbet anahtarı açılamadı"
+                      return false
+                  }
+                  do {
+                      let plain = try JSONSerialization.data(withJSONObject: ["t": "text", "text": text])
+                      let (iv, ct) = try Crypto.encrypt(key, chat.id, me, plain)
+                      _ = try await api("POST", "/api/chats/\(chat.id)/messages", token: token,
+                                        body: ["clientId": UUID().uuidString.lowercased(), "iv": iv, "ct": ct, "kind": "text"])
+                      await loadMessages(chat)
+                      return true
+                  } catch {
+                      handle(error)
+                      return false
+                  }
+              }
+          }
+
+          @main
+          struct VatsabunApp: App {
+              @StateObject private var store = Store()
+              var body: some Scene {
+                  WindowGroup {
+                      Group {
+                          if store.myId == nil { LoginView() } else { ChatListView() }
+                      }
+                      .environmentObject(store)
+                      .accentColor(.orange)
+                  }
+              }
+          }
+
+          struct LoginView: View {
+              @EnvironmentObject var store: Store
+              @State private var email = ""
+              @State private var password = ""
+              @State private var emailCode = ""
+              @State private var phoneCode = ""
 
               var body: some View {
-                  VStack(spacing: 20) {
-                      Text("Merhaba Vatsabun")
-                          .font(.largeTitle.bold())
-                          .foregroundColor(.orange)
-                      Button(busy ? "Bağlanıyor..." : "Sunucuyu dene") {
-                          Task { await check() }
+                  VStack(spacing: 16) {
+                      Text("Vatsabun").font(.largeTitle.bold()).foregroundColor(.orange)
+                      if store.challenge == nil {
+                          TextField("E-posta", text: $email)
+                              .keyboardType(.emailAddress)
+                              .textInputAutocapitalization(.never)
+                              .disableAutocorrection(true)
+                              .textFieldStyle(.roundedBorder)
+                          SecureField("Parola", text: $password).textFieldStyle(.roundedBorder)
+                          Button("Giriş yap") { Task { await store.login(email, password) } }
+                              .buttonStyle(.borderedProminent)
+                              .disabled(store.busy || email.isEmpty || password.isEmpty)
+                      } else {
+                          Text("E-postana gelen kodu yaz").foregroundColor(.secondary)
+                          TextField("E-posta kodu", text: $emailCode).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                          TextField("SMS kodu (geldiyse)", text: $phoneCode).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                          Button("Onayla") { Task { await store.confirm(emailCode, phoneCode) } }
+                              .buttonStyle(.borderedProminent)
+                              .disabled(store.busy || emailCode.isEmpty)
+                          Button("Geri") { store.challenge = nil }
                       }
-                      .disabled(busy)
-                      Text(result)
-                          .font(.system(.body, design: .monospaced))
-                          .multilineTextAlignment(.center)
-                          .padding()
+                      if store.busy { ProgressView("Bağlanıyor, ilk seferde 1 dakika sürebilir") }
+                      Text(store.error).foregroundColor(.red).font(.footnote)
+                  }
+                  .padding(28)
+                  .frame(maxWidth: 440)
+              }
+          }
+
+          struct ChatListView: View {
+              @EnvironmentObject var store: Store
+
+              var body: some View {
+                  NavigationView {
+                      List {
+                          if !store.error.isEmpty { Text(store.error).foregroundColor(.red).font(.footnote) }
+                          if store.chats.isEmpty { Text("Sohbet yok. Yeni sohbeti şimdilik Android'den başlat.").foregroundColor(.secondary) }
+                          ForEach(store.chats) { chat in
+                              NavigationLink(destination: ChatView(chat: chat)) {
+                                  HStack {
+                                      VStack(alignment: .leading, spacing: 3) {
+                                          Text(chat.title).font(.headline)
+                                          Text(chat.preview).font(.subheadline).foregroundColor(.secondary).lineLimit(1)
+                                      }
+                                      Spacer()
+                                      if chat.unread > 0 {
+                                          Text("\(chat.unread)").font(.caption.bold()).foregroundColor(.white)
+                                              .padding(6).background(Circle().fill(Color.orange))
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                      .navigationTitle("Sohbetler")
+                      .toolbar { Button("Çıkış") { store.logout() } }
+                      .task {
+                          while !Task.isCancelled {
+                              await store.loadChats()
+                              try? await Task.sleep(nanoseconds: 5_000_000_000)
+                          }
+                      }
+                  }
+                  .navigationViewStyle(.stack)
+              }
+          }
+
+          struct ChatView: View {
+              @EnvironmentObject var store: Store
+              let chat: Chat
+              @State private var draft = ""
+              @State private var sending = false
+
+              var body: some View {
+                  VStack(spacing: 0) {
+                      ScrollViewReader { proxy in
+                          ScrollView {
+                              LazyVStack(spacing: 6) {
+                                  ForEach(store.messages[chat.id] ?? []) { m in
+                                      bubble(m).id(m.id)
+                                  }
+                              }
+                              .padding(10)
+                          }
+                          .onChange(of: store.messages[chat.id]?.last?.id) { last in
+                              if let last = last { proxy.scrollTo(last, anchor: .bottom) }
+                          }
+                          .onAppear {
+                              if let last = store.messages[chat.id]?.last?.id { proxy.scrollTo(last, anchor: .bottom) }
+                          }
+                      }
+                      if !store.error.isEmpty { Text(store.error).foregroundColor(.red).font(.footnote) }
+                      HStack {
+                          TextField("Mesaj", text: $draft).textFieldStyle(.roundedBorder)
+                          Button("Gönder") {
+                              let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                              sending = true
+                              Task {
+                                  if await store.send(chat, text) { draft = "" }
+                                  sending = false
+                              }
+                          }
+                          .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                      }
+                      .padding(8)
+                  }
+                  .navigationTitle(chat.title)
+                  .navigationBarTitleDisplayMode(.inline)
+                  .task {
+                      while !Task.isCancelled {
+                          await store.loadMessages(chat)
+                          try? await Task.sleep(nanoseconds: 3_000_000_000)
+                      }
                   }
               }
 
-              @MainActor
-              func check() async {
-                  busy = true
-                  defer { busy = false }
-                  guard let url = URL(string: "https://vatsabun.onrender.com/") else { return }
-                  do {
-                      let (data, _) = try await URLSession.shared.data(from: url)
-                      result = String(data: data, encoding: .utf8) ?? "Cevap okunamadı"
-                  } catch {
-                      result = "Hata: " + error.localizedDescription
+              func bubble(_ m: Message) -> some View {
+                  let mine = m.sender == store.myId
+                  return HStack {
+                      if mine { Spacer(minLength: 40) }
+                      VStack(alignment: .leading, spacing: 2) {
+                          if !mine && chat.isGroup {
+                              Text(chat.names[m.sender] ?? "?").font(.caption.bold()).foregroundColor(.orange)
+                          }
+                          Text(m.text)
+                          Text(m.time, style: .time).font(.caption2).foregroundColor(.secondary)
+                      }
+                      .padding(9)
+                      .background(RoundedRectangle(cornerRadius: 12).fill(mine ? Color.orange.opacity(0.25) : Color.gray.opacity(0.18)))
+                      if !mine { Spacer(minLength: 40) }
                   }
               }
           }
           SWIFT
 
+      - name: Info.plist
+        run: |
+          mkdir -p Payload/Vatsabun.app
           cat > Payload/Vatsabun.app/Info.plist <<'PLIST'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -65,8 +564,8 @@ jobs:
             <key>CFBundleName</key><string>Vatsabun</string>
             <key>CFBundleDisplayName</key><string>Vatsabun</string>
             <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>0.1</string>
-            <key>CFBundleVersion</key><string>1</string>
+            <key>CFBundleShortVersionString</key><string>0.2</string>
+            <key>CFBundleVersion</key><string>2</string>
             <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
             <key>MinimumOSVersion</key><string>15.0</string>
             <key>LSRequiresIPhoneOS</key><true/>
@@ -76,12 +575,27 @@ jobs:
           </plist>
           PLIST
 
+      - name: Build zstd
+        run: |
+          git clone --depth 1 --branch v1.5.6 https://github.com/facebook/zstd.git
+          cd zstd/lib
+          xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=15.0 -O2 -DZSTD_DISABLE_ASM \
+            -I. -Icommon -c common/*.c compress/*.c decompress/*.c
+          xcrun -sdk iphoneos ar rcs libzstd.a *.o
+
       - name: Compile
         run: |
-          xcrun -sdk iphoneos swiftc -target arm64-apple-ios15.0 -parse-as-library -O \
-            App.swift -o Payload/Vatsabun.app/Vatsabun
+          printf '#include <zstd.h>\n' > bridge.h
+          xcrun -sdk iphoneos swiftc -swift-version 5 -target arm64-apple-ios15.0 -parse-as-library -O \
+            -import-objc-header bridge.h -I zstd/lib -L zstd/lib -lzstd \
+            Core.swift App.swift -o Payload/Vatsabun.app/Vatsabun 2>&1 | tee build.log
+          test -f Payload/Vatsabun.app/Vatsabun
           codesign --force --sign - Payload/Vatsabun.app
           zip -qr Vatsabun.ipa Payload
+
+      - name: Errors
+        if: failure()
+        run: grep -A3 "error:" build.log | head -60
 
       - uses: actions/upload-artifact@v4
         with:
