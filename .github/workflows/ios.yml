@@ -1,0 +1,89 @@
+name: iOS build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    steps:
+      - name: Write sources
+        run: |
+          mkdir -p Payload/Vatsabun.app
+          cat > App.swift <<'SWIFT'
+          import SwiftUI
+
+          @main
+          struct VatsabunApp: App {
+              var body: some Scene {
+                  WindowGroup { ContentView() }
+              }
+          }
+
+          struct ContentView: View {
+              @State private var result = "Henüz denenmedi"
+              @State private var busy = false
+
+              var body: some View {
+                  VStack(spacing: 20) {
+                      Text("Merhaba Vatsabun")
+                          .font(.largeTitle.bold())
+                          .foregroundColor(.orange)
+                      Button(busy ? "Bağlanıyor..." : "Sunucuyu dene") {
+                          Task { await check() }
+                      }
+                      .disabled(busy)
+                      Text(result)
+                          .font(.system(.body, design: .monospaced))
+                          .multilineTextAlignment(.center)
+                          .padding()
+                  }
+              }
+
+              @MainActor
+              func check() async {
+                  busy = true
+                  defer { busy = false }
+                  guard let url = URL(string: "https://vatsabun.onrender.com/") else { return }
+                  do {
+                      let (data, _) = try await URLSession.shared.data(from: url)
+                      result = String(data: data, encoding: .utf8) ?? "Cevap okunamadı"
+                  } catch {
+                      result = "Hata: " + error.localizedDescription
+                  }
+              }
+          }
+          SWIFT
+
+          cat > Payload/Vatsabun.app/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleIdentifier</key><string>com.vatsabun.app</string>
+            <key>CFBundleExecutable</key><string>Vatsabun</string>
+            <key>CFBundleName</key><string>Vatsabun</string>
+            <key>CFBundleDisplayName</key><string>Vatsabun</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>0.1</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+            <key>MinimumOSVersion</key><string>15.0</string>
+            <key>LSRequiresIPhoneOS</key><true/>
+            <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+            <key>UILaunchScreen</key><dict/>
+          </dict>
+          </plist>
+          PLIST
+
+      - name: Compile
+        run: |
+          xcrun -sdk iphoneos swiftc -target arm64-apple-ios15.0 -parse-as-library -O \
+            App.swift -o Payload/Vatsabun.app/Vatsabun
+          codesign --force --sign - Payload/Vatsabun.app
+          zip -qr Vatsabun.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vatsabun-ipa
+          path: Vatsabun.ipa
