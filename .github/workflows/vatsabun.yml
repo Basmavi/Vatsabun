@@ -1,0 +1,191 @@
+name: Vatsabun
+
+# Tek düğme (Actions > Vatsabun > Run workflow):
+#   1) zip varsa açıp depoya işler  2) Android APK ve iOS IPA derler  3) ikisini tek sürümde yayınlar
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vatsabun
+  cancel-in-progress: false
+
+jobs:
+  # ───────── 1) Zip'i aç, sürüm numarasını belirle ─────────
+  ac:
+    name: Zip ac
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.son.outputs.sha }}
+      bn: ${{ steps.son.outputs.bn }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Zip'i aç
+        run: |
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -eq 0 ]; then echo "zip yok, depodaki dosyalar derlenecek"; exit 0; fi
+          unzip -oq "${zips[0]}" -x ".github/*" "*/node_modules/*" "*__pycache__*"
+          rm -f ./*.zip
+
+      - name: Değişiklikleri kaydet
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "değişiklik yok"; exit 0; fi
+          git commit -m "Zip açıldı"
+          # o sırada depoya başka dosya yüklendiyse güncelleyip yeniden dene
+          for i in 1 2 3 4; do
+            if git pull --rebase origin "$BRANCH" && git push origin "HEAD:$BRANCH"; then exit 0; fi
+            sleep 3
+          done
+          exit 1
+
+      # Sürüm numarası: yayınlanmış en büyük v<sayı> + 1 (en az 40). Uygulama içi güncelleme bunu karşılaştırır.
+      - name: Commit ve sürüm numarası
+        id: son
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tags="$(gh api --paginate "repos/$REPO/tags?per_page=100" -q '.[].name')"
+          last="$(printf '%s\n' "$tags" | sed -n 's/^v\([0-9][0-9]*\)$/\1/p' | sort -n | tail -1)"
+          bn=$(( ${last:-39} + 1 ))
+          if [ "$bn" -lt 40 ]; then bn=40; fi
+          echo "bn=$bn" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  # ───────── 2a) Android APK ─────────
+  android:
+    name: Android APK
+    needs: ac
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.ac.outputs.sha }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # Runner'da Android SDK hazır gelir; yalnızca lisansları kabul et
+      - name: Android lisansları
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      # Sunucu adresi: GitHub > Settings > Secrets and variables > Actions > Variables > SERVER_URL
+      # İletişim e-postası (isteğe bağlı): aynı yerde CONTACT_EMAIL
+      - name: APK derle
+        working-directory: android
+        env:
+          BN: ${{ needs.ac.outputs.bn }}
+          SERVER_URL: ${{ vars.SERVER_URL }}
+          CONTACT_EMAIL: ${{ vars.CONTACT_EMAIL }}
+          KLIPY_KEY: ${{ secrets.KLIPY_KEY }}
+        run: |
+          set -o pipefail
+          gradle assembleDebug --no-daemon --stacktrace --console=plain \
+            -PSERVER_URL="$SERVER_URL" \
+            -PCONTACT_EMAIL="$CONTACT_EMAIL" \
+            -PBUILD_NUMBER="$BN" \
+            -PGITHUB_REPO="$GITHUB_REPOSITORY" \
+            -PKLIPY_KEY="$KLIPY_KEY" 2>&1 | tee ../build.log
+
+      - name: Hata özeti
+        if: failure()
+        run: |
+          {
+            echo "## Android derleme hataları"
+            echo '```'
+            grep -E "^e: |error:|What went wrong|Could not (resolve|find)|FAILED|Execution failed" -A3 build.log | head -80 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Tam günlük
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: derleme-gunlugu
+          path: build.log
+
+      - name: APK adını düzenle
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Vatsabun.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vatsabun-APK
+          path: Vatsabun.apk
+
+  # ───────── 2b) iOS IPA (hata özetini build.sh yazar) ─────────
+  ios:
+    name: iOS IPA
+    needs: ac
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.ac.outputs.sha }}
+
+      - name: IPA derle
+        env:
+          BUILD_NUMBER: ${{ needs.ac.outputs.bn }}
+          CONTACT_EMAIL: ${{ vars.CONTACT_EMAIL }}
+          KLIPY_KEY: ${{ secrets.KLIPY_KEY }}
+        run: bash ios/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vatsabun-ipa
+          path: Vatsabun.ipa
+
+  # ───────── 3) Sürüm: iki derleme de başarılıysa ─────────
+  release:
+    name: Surum yayinla
+    needs: [ac, android, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Vatsabun-APK
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Vatsabun-ipa
+
+      - name: Sürüm yayınla
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BN: ${{ needs.ac.outputs.bn }}
+          SHA: ${{ needs.ac.outputs.sha }}
+        run: |
+          cat > notes.md <<'NOTES'
+          ## What's new in 2.6
+          - **Group calls** (voice and video, up to 6 people) on Android and iOS.
+          - **Pick several chats** when sharing or forwarding.
+          - **Links are tappable** in messages, channel posts and announcements.
+          - **iOS**: redesigned to look like the Android app.
+          - **iOS**: voice and video calls, screen sharing (Vatsabun's own screen only), open files in Vatsabun, update check.
+          - Everyone should update to 2.6 to use group calls.
+
+          **Files:** `Vatsabun.apk` (Android) - `Vatsabun.ipa` (iOS 15+, unsigned, sideload).
+          NOTES
+          gh release create "v$BN" Vatsabun.apk Vatsabun.ipa \
+            --repo "$GITHUB_REPOSITORY" --target "$SHA" \
+            --title "Vatsabun 2.6 (build $BN)" --notes-file notes.md
