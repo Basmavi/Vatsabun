@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -132,6 +133,41 @@ private fun callTime(ms: Long): String {
     return "%02d:%02d".format(s / 60, s % 60)
 }
 
+/** Grup araması: ben + diğerleri, ikişerli döşeme. */
+@Composable
+private fun GroupGrid(modifier: Modifier) {
+    val tiles: List<CallPeer?> = listOf<CallPeer?>(null) + CallManager.peers.toList()   // null = ben
+    val rows = tiles.chunked(if (tiles.size <= 2) 1 else 2)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (row in rows) {
+            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (p in row) key(p?.id ?: "ben") { GroupTile(p, Modifier.weight(1f).fillMaxHeight()) }
+                if (row.size == 1 && rows.size > 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupTile(p: CallPeer?, modifier: Modifier) {
+    val name = p?.name ?: "Sen"
+    val track = if (p == null) CallManager.localTrack else p.track
+    val show = if (p == null) CallManager.camOn && !CallManager.screenOn else p.cam || p.screen
+    Box(modifier.clip(RoundedCornerShape(14.dp)).background(Color(0xFF1F2C34)), contentAlignment = Alignment.Center) {
+        if (track != null && show) {
+            VideoView(track, mirror = p == null && CallManager.frontCamera, fit = p?.screen == true, modifier = Modifier.fillMaxSize())
+        } else {
+            Avatar(name, 64.dp, group = false)
+        }
+        Text(
+            if (p != null && !p.connected) "$name · bağlanıyor" else name,
+            color = Color.White, fontSize = 12.sp, maxLines = 1,
+            modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).clip(RoundedCornerShape(6.dp))
+                .background(Color(0x99000000)).padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
 /** Tam ekran arama ekranı; oturum açık kök görünümünün üstünde durur. */
 @Composable
 fun CallOverlay() {
@@ -181,7 +217,8 @@ fun CallOverlay() {
 
     Box(Modifier.fillMaxSize().background(Color(0xFF101418)).clickable(enabled = false) { }) {
         // uzak görüntü
-        val showRemote = CallManager.remoteTrack != null && (CallManager.remoteCam || CallManager.remoteScreen)
+        val showGrid = CallManager.group && phase != CallPhase.INCOMING && phase != CallPhase.ENDED
+        val showRemote = !CallManager.group && CallManager.remoteTrack != null && (CallManager.remoteCam || CallManager.remoteScreen)
         if (showRemote) {
             VideoView(CallManager.remoteTrack, mirror = false, fit = CallManager.remoteScreen, modifier = Modifier.fillMaxSize())
         }
@@ -189,10 +226,10 @@ fun CallOverlay() {
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.height(if (compact) 4.dp else 24.dp))
-            if (!showRemote && !compact) {
+            Spacer(Modifier.height(if (compact) 4.dp else if (showGrid) 8.dp else 24.dp))
+            if (!showRemote && !showGrid && !compact) {
                 Spacer(Modifier.height(40.dp))
-                Avatar(CallManager.peerName, 110.dp, group = false)
+                Avatar(CallManager.peerName, 110.dp, group = CallManager.group)
                 Spacer(Modifier.height(18.dp))
             }
             Text(CallManager.peerName, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
@@ -205,7 +242,11 @@ fun CallOverlay() {
                 Spacer(Modifier.height(6.dp))
                 Text("Ekranın paylaşılıyor", color = BrandOrange, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
-            Spacer(Modifier.weight(1f))
+            if (showGrid) {
+                Spacer(Modifier.height(10.dp))
+                GroupGrid(Modifier.weight(1f).fillMaxWidth())
+                Spacer(Modifier.height(12.dp))
+            } else Spacer(Modifier.weight(1f))
 
             if (phase == CallPhase.INCOMING) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 24.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -264,7 +305,7 @@ fun CallOverlay() {
             ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Mesajlara dön", tint = Color.White) }
         }
         // kendi görüntüm (küçük pencere)
-        if (CallManager.localTrack != null && CallManager.camOn && !CallManager.screenOn) {
+        if (!CallManager.group && CallManager.localTrack != null && CallManager.camOn && !CallManager.screenOn) {
             Box(
                 Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp).width(if (compact) 72.dp else 96.dp).height(if (compact) 100.dp else 136.dp)
                     .clip(RoundedCornerShape(12.dp)).background(Color.Black),

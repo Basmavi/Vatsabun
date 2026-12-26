@@ -261,10 +261,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                         }
                     }
                 }
-                if (!chat.isGroup) {
-                    IconButton(onClick = { startCall(chat, false) }) { Ic(G.PHONE, 24.dp, Color.White) }
-                    IconButton(onClick = { startCall(chat, true) }) { Ic(G.VIDEO, 24.dp, Color.White) }
-                }
+                IconButton(onClick = { startCall(chat, false) }) { Ic(G.PHONE, 24.dp, Color.White) }
+                IconButton(onClick = { startCall(chat, true) }) { Ic(G.VIDEO, 24.dp, Color.White) }
             }
         }
 
@@ -690,7 +688,7 @@ private fun MsgBubbleBody(c: Chat, m: Msg, bg: Color, onFile: (FileInfo) -> Unit
                             )
                         }
                     }
-                    else -> Text(m.text ?: "", color = textColor, fontSize = 16.sp)
+                    else -> LinkText(m.text ?: "", color = textColor, fontSize = 16.sp, onLong = if (m.id > 0) onMenu else null)
                 }
                 Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                     if (m.status == 2) {

@@ -378,7 +378,7 @@ private fun AnnouncementsAndAdmin() {
     if (Repo.broadcasts.isNotEmpty()) {
         SectionTitle("VATSABUN DUYURULARI")
         for (b in Repo.broadcasts.take(5)) {
-            Text(b.text, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            LinkText(b.text, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         }
     }
     if (Repo.me?.official != true) return

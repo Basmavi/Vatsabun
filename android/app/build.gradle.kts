@@ -19,7 +19,7 @@ android {
         targetSdk = 34
         // Zamana bağlı: workflow sayacı sıfırlansa bile sürüm kodu hep artar (aksi halde "paket geçersiz" / düşürme hatası olur)
         versionCode = (System.currentTimeMillis() / 60000L).toInt()
-        versionName = "2.5"
+        versionName = "2.6"
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"${prop("SERVER_URL", "https://vatsabun.example.com")}\"")
         buildConfigField("int", "BUILD_NUMBER", prop("BUILD_NUMBER", "1"))
         buildConfigField("String", "KLIPY_KEY", "\"${prop("KLIPY_KEY", "")}\"")

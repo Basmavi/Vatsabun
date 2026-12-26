@@ -18,7 +18,7 @@ vatsabun/
 ├─ KURULUM.md                    ← baştan sona kurulum rehberi (buradan başla)
 ├─ tools/                        g5b_max.py (bağımsız araç; aynı G5B katmanı sohbet mesajlarında da kullanılır)
 ├─ PROTOCOL.md                   şifreleme protokolü
-└─ .github/workflows/build.yml   GitHub Actions: APK derler
+└─ .github/workflows/vatsabun.yml   GitHub Actions: zip açar, APK+IPA derler, sürüm yayınlar
 ```
 
 ## Yerelde sunucu denemek

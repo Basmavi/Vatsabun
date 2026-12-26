@@ -832,8 +832,8 @@ object Repo {
             file != null -> scope.launch {
                 try {
                     val src = fetchFile(fromChat, file)
-                    val tmp = withContext(io) { File(app.cacheDir, "fwd_" + System.currentTimeMillis()).also { src.copyTo(it, overwrite = true) } }
-                    sendFile(toChat, Uri.fromFile(tmp), dur = file.dur, nameOverride = file.name, mimeOverride = file.mime)
+                    val tmp = withContext(io) { File(app.cacheDir, "fwd_" + UUID.randomUUID()).also { src.copyTo(it, overwrite = true) } }
+                    sendFile(toChat, Uri.fromFile(tmp), dur = file.dur, nameOverride = file.name, mimeOverride = file.mime, queued = true)
                 } catch (e: Exception) { notice = errorText(e) }
             }
             else -> m.text?.let { sendText(toChat, it) }
@@ -950,9 +950,12 @@ object Repo {
         upsert(chatId, m.copy(status = 2))
     }
 
-    fun sendFile(chatId: String, uri: Uri, dur: Int = 0, nameOverride: String? = null, mimeOverride: String? = null, once: Boolean = false) {
+    fun sendFile(chatId: String, uri: Uri, dur: Int = 0, nameOverride: String? = null, mimeOverride: String? = null, once: Boolean = false, queued: Boolean = false) {
         val self = me ?: return
         scope.launch {
+            // toplu gönderimde dosyalar sırayla işlenir, bellek taşmasın
+            if (queued) fileQueue.lock()
+            try {
             val cr = app.contentResolver
             var name = "dosya"
             var size = -1L
@@ -996,7 +999,36 @@ object Repo {
                 messages[chatId]?.find { it.clientId == cid }?.let { upsert(chatId, it.copy(status = 2)) }
                 notice = errorText(e)
             }
+            } finally {
+                if (queued) fileQueue.unlock()
+            }
         }
+    }
+
+    private val fileQueue = Mutex()
+
+    /** Mesajı seçilen tüm sohbetlere iletir. */
+    fun forwardMany(fromChat: String, m: Msg, targets: List<String>) {
+        scope.launch {
+            val file = m.file
+            if (file != null) {
+                // dosya bir kez indirilsin, sonra herkese aynı kopyadan gitsin
+                try { fetchFile(fromChat, file) } catch (e: Exception) { notice = errorText(e); return@launch }
+            }
+            for (t in targets) forward(fromChat, m, t)
+        }
+    }
+
+    /** Başka uygulamadan paylaşılanı seçilen tüm sohbetlere yollar. */
+    fun shareTo(targets: List<String>) {
+        val uris = shareUris
+        val text = shareText
+        clearShare()
+        for (t in targets) {
+            for (u in uris) sendFile(t, u, queued = true)
+            if (!text.isNullOrBlank()) sendText(t, text)
+        }
+        if (targets.size == 1) pendingOpen = targets[0] else notice = "${targets.size} sohbete gönderiliyor."
     }
 
     /** Dosyayı indirir, SHA-512'yi doğrular, çözer ve önbelleğe yazar. */
@@ -1041,6 +1073,14 @@ object Repo {
     fun sendCall(chatId: String, callId: String, kind: String, video: Boolean, data: String?) {
         val o = JSONObject().put("type", "call").put("chatId", chatId).put("callId", callId)
             .put("kind", kind).put("video", video)
+        if (data != null) o.put("data", data)
+        socket?.send(o.toString())
+    }
+
+    fun sendGroupCall(chatId: String, callId: String, kind: String, to: String?, video: Boolean, data: String?) {
+        val o = JSONObject().put("type", "gcall").put("chatId", chatId).put("callId", callId)
+            .put("kind", kind).put("video", video)
+        if (to != null) o.put("to", to)
         if (data != null) o.put("data", data)
         socket?.send(o.toString())
     }
@@ -1213,6 +1253,7 @@ object Repo {
         when (j.optString("type")) {
             "ready" -> {
                 connected = true
+                scope.launch { CallManager.onReconnect() }
                 backoff = 1000L
                 scope.launch {
                     refreshChats()
@@ -1268,6 +1309,7 @@ object Repo {
                 updateChat(cid) { ch -> ch.copy(members = ch.members.map { if (it.id == uid) it.copy(lastReadId = maxOf(it.lastReadId, upTo)) else it }) }
             }
             "call" -> scope.launch { CallManager.onSignal(j) }
+            "gcall" -> scope.launch { CallManager.onGroupSignal(j) }
             "status_updated" -> scope.launch { Extra.refreshStatuses() }
             "community_updated", "community_request" -> scope.launch { Extra.refreshCommunities() }
             "typing" -> typing[j.optString("chatId") + "|" + j.optString("userId")] = System.currentTimeMillis()

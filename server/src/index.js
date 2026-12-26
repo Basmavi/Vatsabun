@@ -856,6 +856,8 @@ async function relayCall(ws, m) {
   pushTo(peers, msg);
 }
 
+const gcalls = require('./groupcalls')({ db, getMember, memberIds, pushTo, now });
+
 function attachWs(server) {
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
   wss.on('connection', (ws) => {
@@ -889,6 +891,8 @@ function attachWs(server) {
           }
         } else if (m.type === 'call' && typeof m.chatId === 'string') {
           await relayCall(ws, m);
+        } else if (m.type === 'gcall') {
+          await gcalls.handle(ws, m);
         } else if (m.type === 'ping') {
           ws.send('{"type":"pong"}');
         }
@@ -897,6 +901,7 @@ function attachWs(server) {
     ws.on('close', () => {
       clearTimeout(authTimer);
       if (!ws.uid) return;
+      gcalls.drop(ws);
       const set = sockets.get(ws.uid);
       if (set) {
         set.delete(ws);

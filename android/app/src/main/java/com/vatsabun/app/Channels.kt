@@ -239,7 +239,7 @@ private fun ChannelView(c0: Channel, onBack: () -> Unit) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             items(Channels.posts[c.id] ?: emptyList(), key = { it.id }) { p ->
                 Column(Modifier.fillMaxWidth().padding(14.dp, 8.dp)) {
-                    Text(p.text, fontSize = 16.sp)
+                    LinkText(p.text, fontSize = 16.sp)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(fmtListTime(p.createdAt), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                         if (c.owner) TextButton(onClick = { act { Channels.deletePost(c.id, p.id) } }) { Text("Sil", fontSize = 12.sp) }

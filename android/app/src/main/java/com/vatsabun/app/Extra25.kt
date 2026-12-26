@@ -1,5 +1,9 @@
 package com.vatsabun.app
 
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.graphics.BitmapFactory
@@ -347,26 +351,48 @@ fun ScheduleDialog(chatId: String, initial: String, onScheduled: () -> Unit, onC
 
 @Composable
 fun ForwardDialog(fromChat: String, m: Msg, onDone: () -> Unit) {
+    var picked by remember { mutableStateOf(setOf<String>()) }
     AlertDialog(
         onDismissRequest = onDone,
         title = { Text("Kime iletilsin?") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 for (c in Repo.chats.filter { !ChatLock.isLocked(it.id) }) {
-                    Row(
-                        Modifier.fillMaxWidth().clickable { Repo.forward(fromChat, m, c.id); Repo.notice = "İletiliyor: " + Repo.title(c); onDone() }.padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Avatar(Repo.title(c), 36.dp, group = c.isGroup)
-                        Spacer(Modifier.width(10.dp))
-                        Text(Repo.title(c), fontSize = 16.sp)
-                    }
+                    PickRow(c, c.id in picked, 36.dp) { picked = togglePick(picked, c.id, 20) }
                 }
             }
         },
-        confirmButton = {},
+        confirmButton = {
+            TextButton(
+                enabled = picked.isNotEmpty(),
+                onClick = {
+                    Repo.forwardMany(fromChat, m, picked.toList())
+                    Repo.notice = "${picked.size} sohbete iletiliyor."
+                    onDone()
+                },
+            ) { Text(if (picked.isEmpty()) "İlet" else "İlet (${picked.size})") }
+        },
         dismissButton = { TextButton(onClick = onDone) { Text("Vazgeç") } },
     )
+}
+
+fun togglePick(picked: Set<String>, id: String, max: Int): Set<String> {
+    if (id in picked) return picked - id
+    if (picked.size >= max) { Repo.notice = "En fazla $max sohbet seçebilirsin."; return picked }
+    return picked + id
+}
+
+@Composable
+fun PickRow(c: Chat, on: Boolean, avatar: Dp, onToggle: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = on, onValueChange = { onToggle() }).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Avatar(Repo.title(c), avatar, group = c.isGroup, photo = Extra.photoOf(c))
+        Spacer(Modifier.width(10.dp))
+        Text(Repo.title(c), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Checkbox(checked = on, onCheckedChange = null)
+    }
 }
 
 // ───────────────────────── Yuvarlak video mesajı ─────────────────────────

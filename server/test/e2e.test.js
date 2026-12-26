@@ -447,6 +447,55 @@ test('arama sinyalleşmesi: yalnız birebir sohbet üyeleri, çevrimdışına ul
   wa.close(); wb.close(); wc.close();
 });
 
+test('grup araması: katılma, eş listesi, hedefli sinyal, ayrılma, üye olmayan giremez', async () => {
+  const a = await signup('g-a@example.com', 'parolaA123', 'Grup A', null);
+  const b = await signup('g-b@example.com', 'parolaB123', 'Grup B', null);
+  const c = await signup('g-c@example.com', 'parolaC123', 'Grup C', null);
+  const x = await signup('g-x@example.com', 'parolaX123', 'Yabancı', null);
+  const key = new Uint8Array(randomBytes(32));
+  const r = await api('POST', '/api/chats', { token: a.token, body: {
+    type: 'group', name: 'Arama grubu',
+    myWrappedKey: await P.wrapChatKey(a.id.priv, a.id.pub, key),
+    members: [
+      { userId: b.user.id, wrappedKey: await P.wrapChatKey(a.id.priv, b.id.pub, key) },
+      { userId: c.user.id, wrappedKey: await P.wrapChatKey(a.id.priv, c.id.pub, key) },
+    ],
+  } });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  const chatId = r.json.chatId;
+  const [wa, wb, wc, wx] = [await wsConnect(a.token), await wsConnect(b.token), await wsConnect(c.token), await wsConnect(x.token)];
+  const g = (ws, kind, extra = {}) => ws.send(JSON.stringify({ type: 'gcall', chatId, callId: 'g1', kind, ...extra }));
+  const got = (ws, kind, from) => waitFor(ws, (e) => e.type === 'gcall' && e.kind === kind && (!from || e.from === from));
+
+  g(wa, 'join', { video: true });
+  assert.deepEqual(JSON.parse((await got(wa, 'peers')).data), []);
+  assert.equal((await got(wb, 'ring')).from, a.user.id);
+  await got(wc, 'ring');
+
+  // ikinci katılan: oda kimliği ve ilk üye döner
+  g(wb, 'join', { callId: 'baska' });
+  const peers = await got(wb, 'peers');
+  assert.equal(peers.callId, 'g1'); assert.deepEqual(JSON.parse(peers.data), [a.user.id]);
+  await got(wa, 'joined', b.user.id);
+
+  g(wb, 'offer', { to: a.user.id, data: 'sdp-b' });
+  assert.equal((await got(wa, 'offer', b.user.id)).data, 'sdp-b');
+  g(wa, 'answer', { to: b.user.id, data: 'sdp-a' });
+  assert.equal((await got(wb, 'answer', a.user.id)).data, 'sdp-a');
+
+  g(wc, 'offer', { to: a.user.id, data: 'katilmadan' }); // odada değil: iletilmez
+  g(wx, 'join');                                          // üye değil: alınmaz
+  await new Promise((r2) => setTimeout(r2, 250));
+  assert.equal(wa.events.some((e) => e.data === 'katilmadan'), false);
+  assert.equal(wx.events.some((e) => e.type === 'gcall'), false);
+
+  g(wb, 'leave');
+  await got(wa, 'left', b.user.id);
+  wa.close(); // son kişi düşünce arama biter
+  await got(wc, 'ended');
+  wb.close(); wc.close(); wx.close();
+});
+
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(40, 7)]);
 
 test('profil/grup fotoğrafı ve gizlilik: herkes / kayıtlı kişiler / belirli kişiler', async () => {

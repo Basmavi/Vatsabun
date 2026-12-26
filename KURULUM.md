@@ -31,7 +31,7 @@ HTTPS otomatik, alan adı gerekmez.
 
 ## 5) APK
 1. GitHub deposu → **Settings → Secrets and variables → Actions → Variables** → `SERVER_URL` = Render adresin (sonunda `/` yok).
-2. **Actions → Vatsabun APK → Run workflow** → Artifacts'tan `Vatsabun-APK`'yı indir, `Vatsabun.apk`'yı kur → kayıt ol → e-postadaki kodu gir.
+2. **Actions → Vatsabun → Run workflow** → Artifacts'tan `Vatsabun-APK`'yı indir, `Vatsabun.apk`'yı kur → kayıt ol → e-postadaki kodu gir.
 `keepalive.yml` aynı `SERVER_URL`'yi kullanır; ayrıca bir şey yapma.
 
 ## 6) Bakım ve yedek
@@ -94,7 +94,7 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 
 ---
 ## 4) Projeyi al ve ayarla
-1. Zip'teki dosyaları GitHub'da bir depoya yükle (`vatsabun`). `.github/workflows/build.yml` yolu aynen kalsın.
+1. Zip'teki dosyaları GitHub'da bir depoya yükle (`vatsabun`). `.github/workflows/vatsabun.yml` yolu aynen kalsın.
 2. Sunucuda:
 ```bash
 git clone https://github.com/KULLANICI_ADIN/vatsabun.git && cd vatsabun
@@ -120,7 +120,7 @@ Tarayıcıda `https://ALAN_ADIN` → `{"ok":true}`. Sertifika ilk açılışta ~
 
 ## 7) APK (iki yol için de aynı)
 1. GitHub deposu → **Settings → Secrets and variables → Actions → Variables** → `SERVER_URL` = `https://ALAN_ADIN` (sonunda `/` yok).
-2. **Actions → Vatsabun APK → Run workflow** → Artifacts'tan `Vatsabun-APK` indir, `Vatsabun.apk`'yı kur → kayıt ol → e-postadaki kodu gir.
+2. **Actions → Vatsabun → Run workflow** → Artifacts'tan `Vatsabun-APK` indir, `Vatsabun.apk`'yı kur → kayıt ol → e-postadaki kodu gir.
 
 ## 8) Bakım
 ```bash
@@ -183,3 +183,26 @@ Yeni: mesaj iletme, taslak, tek seferlik fotoğraf (birebir), zamanlanmış mesa
 - Zamanlanmış mesajlar Render uyuyorsa sunucu uyanınca gider.
 - Liste işaretleri sunucuda düz numara olarak tutulur; madde metinleri şifrelidir.
 - Herkes v2.5'e güncellemeli; eski sürüm yeni mesaj türlerini göremez.
+
+## iOS (2.6) ve sürüm yayınlama
+
+Kaynaklar `ios/` klasöründe, derleme betiği `ios/build.sh` (Xcode projesi yok).
+
+1. Zip'i depoya yükle.
+2. Depoda `.github/workflows/vatsabun.yml` dosyasını oluştur ve gönderilen içeriği **bir kez** yapıştır (zip bu klasöre yazamaz).
+3. Eski `ac.yml`, `build.yml`, `ios.yml`, `releases.yml` dosyalarını sil (`keepalive.yml` kalsın).
+4. **Actions → Vatsabun → Run workflow**: zip açılır, APK ve IPA derlenir, ikisi tek sürümde yayınlanır.
+5. Derleme hata verirse iş akışı sayfasının altındaki hata özetinin ekran görüntüsünü al.
+6. GIF için `KLIPY_KEY` gizli anahtarı aynen kullanılır.
+7. Uygulama içi güncelleme denetimi için depo herkese açık olmalı.
+
+iOS sınırları:
+
+- Uygulama kapalıyken bildirim gelmez (ücretli Apple geliştirici hesabı gerekir).
+- Ekran paylaşımı yalnızca Vatsabun'un kendi ekranını gösterir.
+- Ekran görüntüsü engeli belgelenmemiş bir yönteme dayanır, her iOS sürümünde çalışmayabilir.
+- Canlı konum yalnızca uygulama açıkken güncellenir.
+- Başka uygulamadan **dosya** "Vatsabun'da aç" ile gelir. **Link/metin** için Kestirmeler'de "Paylaşım sayfasında göster" açık bir kestirme yap: girdiyi "URL kodla", sonra `vatsabun://share?text=` sonuna ekleyip "URL'leri aç".
+- Hiçbiri gerçek cihazda denenmedi.
+
+Oturum anahtarları Anahtarlık'ta saklanır; Anahtarlık çalışmazsa uygulamanın korumalı dosya alanına yazılır.

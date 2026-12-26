@@ -7,6 +7,7 @@ import android.media.RingtoneManager
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
@@ -41,8 +42,20 @@ import java.util.UUID
 
 enum class CallPhase { IDLE, OUTGOING, INCOMING, CONNECTING, ACTIVE, ENDED }
 
+/** Aramadaki karşı taraf; grup aramasında her kişi için ayrı bağlantı (mesh). */
+class CallPeer(val id: String, val name: String) {
+    var track by mutableStateOf<VideoTrack?>(null)
+    var cam by mutableStateOf(false)
+    var screen by mutableStateOf(false)
+    var connected by mutableStateOf(false)
+    var pc: PeerConnection? = null
+    var sender: RtpSender? = null
+    var remoteSet = false
+    val pendingIce = ArrayList<IceCandidate>()
+}
+
 /**
- * Sesli/görüntülü arama (WebRTC). Sinyalleşme mevcut WebSocket üzerinden gider,
+ * Sesli/görüntülü arama (WebRTC), birebir ve grup. Sinyalleşme mevcut WebSocket üzerinden gider,
  * medya cihazlar arasında doğrudan (DTLS-SRTP) akar; sunucu medyayı görmez.
  */
 object CallManager {
@@ -60,12 +73,13 @@ object CallManager {
         private set
     var screenOn by mutableStateOf(false)
         private set
-    var remoteCam by mutableStateOf(false)
+    var group by mutableStateOf(false)
         private set
-    var remoteScreen by mutableStateOf(false)
-        private set
-    var remoteTrack by mutableStateOf<VideoTrack?>(null)
-        private set
+    val peers = mutableStateListOf<CallPeer>()
+    // birebir ekran için kısayollar
+    val remoteCam: Boolean get() = peers.firstOrNull()?.cam == true
+    val remoteScreen: Boolean get() = peers.firstOrNull()?.screen == true
+    val remoteTrack: VideoTrack? get() = peers.firstOrNull()?.track
     var localTrack by mutableStateOf<VideoTrack?>(null)
         private set
     var status by mutableStateOf("")
@@ -83,21 +97,25 @@ object CallManager {
     private var peerId = ""
     private var isCaller = false
     private var factory: PeerConnectionFactory? = null
-    private var pc: PeerConnection? = null
     private var audioSource: AudioSource? = null
     private var audioTrack: AudioTrack? = null
     private var videoSource: VideoSource? = null
     private var videoTrackOut: VideoTrack? = null
-    private var videoSender: RtpSender? = null
     private var helper: SurfaceTextureHelper? = null
     private var capturer: VideoCapturer? = null
     private var capturing = false
     private var ringtone: Ringtone? = null
-    private var pendingIce = ArrayList<IceCandidate>()
-    private var remoteSet = false
+    private var mediaReady = false
+    private var joined = false   // grup: sunucudaki odaya katılma isteği gönderildi
+    private var hadPeer = false
+    private val earlyIce = HashMap<String, ArrayList<IceCandidate>>()
     private var iceServers: List<PeerConnection.IceServer> = emptyList()
     private var projectionIntent: Intent? = null
-    private val timeout = Runnable { if (phase == CallPhase.OUTGOING || phase == CallPhase.INCOMING) hangUp("Cevap yok") }
+    private val timeout = Runnable {
+        if (group && phase == CallPhase.INCOMING) finish("Cevapsız arama")
+        else if (phase == CallPhase.OUTGOING || phase == CallPhase.INCOMING) hangUp("Cevap yok")
+    }
+    private val aloneTimeout = Runnable { if (group && phase == CallPhase.ACTIVE && !hadPeer) hangUp("Cevap yok") }
     private val connectTimeout = Runnable { if (phase == CallPhase.CONNECTING) hangUp("Bağlantı kurulamadı") }
 
     /** Ana ekranda küçük "aramaya dön" çubuğu gösterilsin diye arama ekranı küçültülebilir. */
@@ -109,21 +127,24 @@ object CallManager {
     private fun quality(): Int = if (Store.dataSaver) 50 else Store.callQuality
     private fun fps(screen: Boolean): Int = if (Store.dataSaver) 10 else if (screen) 15 else 24
 
-    /** Giden video bit hızı sınırı. */
+    /** Giden video bit hızı sınırı (grupta kişi sayısına bölünür). */
     private fun applyBitrate() {
-        val s = videoSender ?: return
-        try {
-            val q = quality()
-            val p = s.parameters
-            val bps = when {
-                Store.dataSaver -> 250_000
-                q >= 100 -> 1_500_000
-                q >= 75 -> 900_000
-                else -> 450_000
-            }
-            for (e in p.encodings) e.maxBitrateBps = bps
-            s.setParameters(p)
-        } catch (_: Exception) { }
+        val q = quality()
+        val total = when {
+            Store.dataSaver -> 250_000
+            q >= 100 -> 1_500_000
+            q >= 75 -> 900_000
+            else -> 450_000
+        }
+        val bps = if (group) (total / peers.size.coerceAtLeast(1)).coerceAtLeast(150_000) else total
+        for (peer in peers) {
+            val s = peer.sender ?: continue
+            try {
+                val p = s.parameters
+                for (e in p.encodings) e.maxBitrateBps = bps
+                s.setParameters(p)
+            } catch (_: Exception) { }
+        }
     }
 
     /** Telefon döndürülünce ekran paylaşımı boyutunu yeni yönle yenile. */
@@ -147,28 +168,38 @@ object CallManager {
     private fun post(f: () -> Unit) { main.post(f) }
 
     // ---------- gönderme ----------
-    private fun send(kind: String, data: String? = null) {
-        Repo.sendCall(chatId, callId, kind, video, data)
+    private fun send(kind: String, data: String? = null, to: String? = null) {
+        if (group) Repo.sendGroupCall(chatId, callId, kind, to, video, data)
+        else Repo.sendCall(chatId, callId, kind, video, data)
     }
 
     // ---------- arama başlat / karşıla ----------
     fun start(chat: Chat, withVideo: Boolean) {
-        if (inCall || chat.isGroup) return
-        val other = Repo.otherMember(chat) ?: return
+        if (inCall) return
+        val other = if (chat.isGroup) null else (Repo.otherMember(chat) ?: return)
         reset()
+        group = chat.isGroup
         chatId = chat.id
-        peerId = other.id
         peerName = Repo.title(chat)
         video = withVideo
         camOn = withVideo
         isCaller = true
         callId = UUID.randomUUID().toString().take(24)
-        phase = CallPhase.OUTGOING
-        status = "Aranıyor..."
-        send("invite")
-        main.postDelayed(timeout, 45000)
-        CallService.update(ctx, camera = false, projection = false)
-        CallAudio.start(ctx, withVideo)
+        if (other == null) {
+            phase = CallPhase.CONNECTING
+            status = "Bağlanıyor..."
+            CallService.update(ctx, camera = false, projection = false)
+            CallAudio.start(ctx, true)
+            prepare { joinRoom() }
+        } else {
+            peerId = other.id
+            phase = CallPhase.OUTGOING
+            status = "Aranıyor..."
+            send("invite")
+            main.postDelayed(timeout, 45000)
+            CallService.update(ctx, camera = false, projection = false)
+            CallAudio.start(ctx, withVideo)
+        }
     }
 
     fun accept() {
@@ -180,27 +211,44 @@ object CallManager {
         status = "Bağlanıyor..."
         camOn = video
         CallService.update(ctx, camera = false, projection = false)
-        CallAudio.start(ctx, video)
-        setupPeer {
-            send("accept")
-            main.postDelayed(connectTimeout, 30000)
+        CallAudio.start(ctx, video || group)
+        prepare {
+            if (group) joinRoom()
+            else {
+                addPeer(peerId)
+                send("accept")
+                main.postDelayed(connectTimeout, 30000)
+            }
         }
     }
 
     fun reject() {
         if (phase != CallPhase.INCOMING) return
-        send("reject")
+        if (!group) send("reject")   // grupta yalnız bu telefonda susar
         finish("")
     }
 
     /** Kapat (karşıya haber verir). */
     fun hangUp(text: String = "") {
         if (phase == CallPhase.IDLE || phase == CallPhase.ENDED) return
-        send("end")
+        if (group) { if (joined) send("leave") } else send("end")
         finish(text)
     }
 
-    // ---------- gelen sinyal ----------
+    private fun joinRoom() {
+        joined = true
+        send("join")
+        main.postDelayed(connectTimeout, 30000)
+    }
+
+    /** WebSocket yeniden bağlandı: grup odasından düşmüşüzdür, yeniden katıl. */
+    fun onReconnect() {
+        if (!group || !joined || !mediaReady || phase == CallPhase.ENDED || phase == CallPhase.IDLE) return
+        for (p in peers.toList()) removePeer(p.id)
+        send("join")
+    }
+
+    // ---------- gelen sinyal (birebir) ----------
     fun onSignal(j: JSONObject) {
         val kind = j.optString("kind")
         val id = j.optString("callId")
@@ -215,17 +263,10 @@ object CallManager {
             val c = Repo.chats.find { it.id == chat } ?: return
             reset()
             chatId = chat; peerId = from; callId = id
-            peerName = Repo.title(c)
-            video = j.optBoolean("video", false)
-            isCaller = false
-            phase = CallPhase.INCOMING
-            status = if (video) "Görüntülü arama" else "Sesli arama"
-            startRing()
-            Notifier.incomingCall(ctx, chat, peerName, video)
-            main.postDelayed(timeout, 45000)
+            ring(Repo.title(c), j.optBoolean("video", false), isGroup = false)
             return
         }
-        if (id != callId || !inCall) return
+        if (group || id != callId || !inCall) return
         when (kind) {
             "unreachable" -> finish("Kullanıcıya ulaşılamıyor")
             "busy" -> finish("Meşgul")
@@ -235,47 +276,118 @@ object CallManager {
                 main.removeCallbacks(timeout)
                 phase = CallPhase.CONNECTING
                 status = "Bağlanıyor..."
-                setupPeer {
-                    makeOffer()
+                prepare {
+                    val p = addPeer(peerId)
+                    if (p != null) makeOffer(p)
                     main.postDelayed(connectTimeout, 30000)
                 }
             }
+            else -> onPeerSignal(kind, peerId, data)
+        }
+    }
+
+    // ---------- gelen sinyal (grup) ----------
+    fun onGroupSignal(j: JSONObject) {
+        val kind = j.optString("kind")
+        val id = j.optString("callId")
+        val chat = j.optString("chatId")
+        val from = j.optString("from")
+        val data = if (j.isNull("data")) "" else j.optString("data")
+        if (kind == "ring") {
+            if (inCall) return
+            val c = Repo.chats.find { it.id == chat } ?: return
+            reset()
+            chatId = chat; callId = id
+            ring(Repo.title(c), j.optBoolean("video", false), isGroup = true)
+            return
+        }
+        if (!group || chat != chatId || !inCall || phase == CallPhase.ENDED) return
+        if (kind == "peers") {
+            if (!joined) return
+            callId = id   // var olan aramaya katıldıysak onun kimliği
+            main.removeCallbacks(connectTimeout)
+            phase = CallPhase.ACTIVE
+            if (startedAt == 0L) startedAt = System.currentTimeMillis()
+            val list = try { JSONArray(data) } catch (e: Exception) { JSONArray() }
+            status = if (list.length() == 0) "Diğerleri bekleniyor..." else "Bağlanıyor..."
+            for (i in 0 until list.length()) addPeer(list.getString(i))?.let { makeOffer(it) }
+            if (list.length() == 0) main.postDelayed(aloneTimeout, 60000)
+            return
+        }
+        if (id != callId) return
+        when (kind) {
+            "ended" -> finish(if (phase == CallPhase.INCOMING) "Cevapsız arama" else "Arama bitti")
+            "full" -> finish("Arama dolu (en fazla 6 kişi)")
+            "joined" -> if (joined) { hadPeer = true; if (peers.none { it.id == from }) peers.add(CallPeer(from, nameOf(from))) }
+            "left" -> {
+                removePeer(from)
+                if (phase == CallPhase.ACTIVE && peers.isEmpty()) status = "Diğerleri bekleniyor..."
+                applyBitrate()
+            }
+            else -> if (joined) onPeerSignal(kind, from, data)
+        }
+    }
+
+    private fun ring(title: String, withVideo: Boolean, isGroup: Boolean) {
+        group = isGroup
+        peerName = title
+        video = withVideo
+        isCaller = false
+        phase = CallPhase.INCOMING
+        status = if (isGroup) (if (withVideo) "Görüntülü grup araması" else "Sesli grup araması")
+        else (if (withVideo) "Görüntülü arama" else "Sesli arama")
+        startRing()
+        Notifier.incomingCall(ctx, chatId, peerName, video)
+        main.postDelayed(timeout, 45000)
+    }
+
+    private fun onPeerSignal(kind: String, from: String, data: String) {
+        when (kind) {
             "offer" -> {
                 val sdp = try { JSONObject(data).optString("s") } catch (e: Exception) { "" }
-                val p = pc ?: return
+                val peer = addPeer(from) ?: return
+                val p = peer.pc ?: return
                 p.setRemoteDescription(object : Obs() {
                     override fun onSetSuccess() {
-                        post { remoteSet = true; flushIce(); makeAnswer() }
+                        post { if (peer.pc === p) { peer.remoteSet = true; flushIce(peer); makeAnswer(peer) } }
                     }
                 }, SessionDescription(SessionDescription.Type.OFFER, sdp))
             }
             "answer" -> {
                 val sdp = try { JSONObject(data).optString("s") } catch (e: Exception) { "" }
-                val p = pc ?: return
+                val peer = peers.firstOrNull { it.id == from } ?: return
+                val p = peer.pc ?: return
                 p.setRemoteDescription(object : Obs() {
-                    override fun onSetSuccess() { post { remoteSet = true; flushIce() } }
+                    override fun onSetSuccess() { post { if (peer.pc === p) { peer.remoteSet = true; flushIce(peer) } } }
                 }, SessionDescription(SessionDescription.Type.ANSWER, sdp))
             }
             "ice" -> {
                 val o = try { JSONObject(data) } catch (e: Exception) { return }
                 val cand = IceCandidate(o.optString("m"), o.optInt("i"), o.optString("c"))
-                if (remoteSet && pc != null) pc?.addIceCandidate(cand) else pendingIce.add(cand)
+                val peer = peers.firstOrNull { it.id == from }
+                if (peer?.pc == null) earlyIce.getOrPut(from) { ArrayList() }.add(cand)
+                else if (peer.remoteSet) peer.pc?.addIceCandidate(cand)
+                else peer.pendingIce.add(cand)
             }
             "video" -> {
                 val o = try { JSONObject(data) } catch (e: Exception) { return }
-                remoteCam = o.optBoolean("cam"); remoteScreen = o.optBoolean("screen")
+                val peer = peers.firstOrNull { it.id == from } ?: return
+                peer.cam = o.optBoolean("cam"); peer.screen = o.optBoolean("screen")
             }
         }
     }
 
-    private fun flushIce() {
-        val p = pc ?: return
-        for (c in pendingIce) p.addIceCandidate(c)
-        pendingIce.clear()
+    private fun flushIce(peer: CallPeer) {
+        val p = peer.pc ?: return
+        for (c in peer.pendingIce) p.addIceCandidate(c)
+        peer.pendingIce.clear()
     }
 
-    // ---------- PeerConnection ----------
-    private fun setupPeer(then: () -> Unit) {
+    private fun nameOf(userId: String): String =
+        Repo.chats.find { it.id == chatId }?.let { Repo.senderName(it, userId) } ?: peerName
+
+    // ---------- yerel medya ve PeerConnection ----------
+    private fun prepare(then: () -> Unit) {
         Repo.scope.launch {
             val servers = withContext(Dispatchers.IO) {
                 val out = ArrayList<PeerConnection.IceServer>()
@@ -296,10 +408,10 @@ object CallManager {
                 if (out.isEmpty()) out.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer())
                 out
             }
-            if (!inCall) return@launch
+            if (!inCall || phase == CallPhase.ENDED) return@launch
             iceServers = servers
             try {
-                buildPeer()
+                createMedia()
                 then()
             } catch (e: Exception) {
                 hangUp("Arama başlatılamadı")
@@ -320,38 +432,46 @@ object CallManager {
         return f
     }
 
-    private fun buildPeer() {
+    private fun createMedia() {
+        if (mediaReady) return
         val f = factory()
+        audioSource = f.createAudioSource(MediaConstraints())
+        audioTrack = f.createAudioTrack("a0", audioSource).also { it.setEnabled(micOn) }
+        videoSource = f.createVideoSource(false)
+        helper = SurfaceTextureHelper.create("capture", eglBase.eglBaseContext)
+        videoTrackOut = f.createVideoTrack("v0", videoSource).also { it.setEnabled(true) }
+        mediaReady = true
+        if (video) startCamera()
+    }
+
+    /** Bu kişi için bağlantı yoksa kurar. */
+    private fun addPeer(userId: String): CallPeer? {
+        if (!mediaReady) return null
+        var peer = peers.firstOrNull { it.id == userId }
+        if (peer?.pc != null) return peer
+        if (peer == null) {
+            peer = CallPeer(userId, if (group) nameOf(userId) else peerName)
+            peers.add(peer)
+        }
+        if (group) hadPeer = true
         val cfg = PeerConnection.RTCConfiguration(iceServers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
         }
-        val p = f.createPeerConnection(cfg, object : PeerConnection.Observer {
+        val me = peer
+        val p = factory().createPeerConnection(cfg, object : PeerConnection.Observer {
             override fun onIceCandidate(c: IceCandidate) {
                 val o = JSONObject().put("m", c.sdpMid ?: "").put("i", c.sdpMLineIndex).put("c", c.sdp)
-                post { if (inCall) send("ice", o.toString()) }
+                post { if (inCall && me.pc != null) send("ice", o.toString(), me.id) }
             }
             override fun onConnectionChange(s: PeerConnection.PeerConnectionState) {
                 post {
-                    when (s) {
-                        PeerConnection.PeerConnectionState.CONNECTED -> if (phase == CallPhase.CONNECTING) {
-                            main.removeCallbacks(connectTimeout)
-                            phase = CallPhase.ACTIVE
-                            status = ""
-                            startedAt = System.currentTimeMillis()
-                            announceVideo()
-                            applyBitrate()
-                        }
-                        PeerConnection.PeerConnectionState.FAILED -> if (inCall) hangUp("Bağlantı koptu")
-                        PeerConnection.PeerConnectionState.DISCONNECTED -> if (phase == CallPhase.ACTIVE) status = "Bağlantı zayıf..."
-                        else -> {}
-                    }
-                    if (s == PeerConnection.PeerConnectionState.CONNECTED && phase == CallPhase.ACTIVE) status = ""
+                    if (me.pc != null) onPeerState(me, s)
                 }
             }
             override fun onTrack(t: RtpTransceiver) {
                 val tr = t.receiver.track()
-                if (tr is VideoTrack) post { remoteTrack = tr }
+                if (tr is VideoTrack) post { if (me.pc != null) me.track = tr }
             }
             override fun onSignalingChange(s: PeerConnection.SignalingState) {}
             override fun onIceConnectionChange(s: PeerConnection.IceConnectionState) {}
@@ -364,36 +484,73 @@ object CallManager {
             override fun onRenegotiationNeeded() {}
             override fun onAddTrack(r: RtpReceiver, s: Array<out org.webrtc.MediaStream>) {}
         }) ?: throw IllegalStateException("pc")
-        pc = p
-
-        audioSource = f.createAudioSource(MediaConstraints())
-        audioTrack = f.createAudioTrack("a0", audioSource).also { it.setEnabled(micOn) }
+        me.pc = p
         p.addTrack(audioTrack, listOf("vs"))
-
-        videoSource = f.createVideoSource(false)
-        helper = SurfaceTextureHelper.create("capture", eglBase.eglBaseContext)
-        videoTrackOut = f.createVideoTrack("v0", videoSource).also { it.setEnabled(true) }
-        videoSender = p.addTrack(videoTrackOut, listOf("vs"))
+        me.sender = p.addTrack(videoTrackOut, listOf("vs"))
+        earlyIce.remove(userId)?.let { me.pendingIce.addAll(it) }
         applyBitrate()
-        if (video) startCamera()
+        return me
     }
 
-    private fun makeOffer() {
-        val p = pc ?: return
+    private fun onPeerState(peer: CallPeer, s: PeerConnection.PeerConnectionState) {
+        when (s) {
+            PeerConnection.PeerConnectionState.CONNECTED -> {
+                peer.connected = true
+                if (!group && phase == CallPhase.CONNECTING) {
+                    main.removeCallbacks(connectTimeout)
+                    phase = CallPhase.ACTIVE
+                    startedAt = System.currentTimeMillis()
+                }
+                status = ""
+                announceVideo()
+                applyBitrate()
+            }
+            PeerConnection.PeerConnectionState.FAILED -> {
+                peer.connected = false
+                if (!group && inCall) hangUp("Bağlantı koptu")
+            }
+            PeerConnection.PeerConnectionState.DISCONNECTED -> {
+                peer.connected = false
+                if (!group && phase == CallPhase.ACTIVE) status = "Bağlantı zayıf..."
+            }
+            else -> {}
+        }
+    }
+
+    private fun removePeer(userId: String) {
+        val peer = peers.firstOrNull { it.id == userId } ?: return
+        val p = peer.pc
+        peer.pc = null
+        peer.sender = null
+        peer.track = null
+        peers.remove(peer)
+        earlyIce.remove(userId)
+        try { p?.close() } catch (_: Exception) { }
+        try { p?.dispose() } catch (_: Exception) { }
+    }
+
+    private fun makeOffer(peer: CallPeer) {
+        val p = peer.pc ?: return
         p.createOffer(object : Obs() {
             override fun onCreateSuccess(d: SessionDescription) {
-                p.setLocalDescription(Obs(), d)
-                post { send("offer", JSONObject().put("s", d.description).toString()) }
+                post {
+                    if (peer.pc !== p) return@post
+                    p.setLocalDescription(Obs(), d)
+                    send("offer", JSONObject().put("s", d.description).toString(), peer.id)
+                }
             }
         }, MediaConstraints())
     }
 
-    private fun makeAnswer() {
-        val p = pc ?: return
+    private fun makeAnswer(peer: CallPeer) {
+        val p = peer.pc ?: return
         p.createAnswer(object : Obs() {
             override fun onCreateSuccess(d: SessionDescription) {
-                p.setLocalDescription(Obs(), d)
-                post { send("answer", JSONObject().put("s", d.description).toString()) }
+                post {
+                    if (peer.pc !== p) return@post
+                    p.setLocalDescription(Obs(), d)
+                    send("answer", JSONObject().put("s", d.description).toString(), peer.id)
+                }
             }
         }, MediaConstraints())
     }
@@ -401,7 +558,8 @@ object CallManager {
     // ---------- kamera / ekran ----------
     private fun announceVideo() {
         if (!inCall) return
-        send("video", JSONObject().put("cam", camOn && !screenOn).put("screen", screenOn).toString())
+        val data = JSONObject().put("cam", camOn && !screenOn).put("screen", screenOn).toString()
+        if (group) for (p in peers) send("video", data, p.id) else send("video", data)
     }
 
     private fun startCamera() {
@@ -512,6 +670,7 @@ object CallManager {
         Notifier.cancelCall(ctx)
         main.removeCallbacks(timeout)
         main.removeCallbacks(connectTimeout)
+        main.removeCallbacks(aloneTimeout)
         cleanup()
         phase = CallPhase.ENDED
         status = text.ifEmpty { "Arama bitti" }
@@ -523,18 +682,16 @@ object CallManager {
 
     private fun cleanup() {
         stopCapture()
-        try { pc?.close() } catch (_: Exception) { }
-        try { pc?.dispose() } catch (_: Exception) { }
-        pc = null
+        for (p in peers.toList()) removePeer(p.id)
         try { audioSource?.dispose() } catch (_: Exception) { }
         try { videoSource?.dispose() } catch (_: Exception) { }
         try { helper?.dispose() } catch (_: Exception) { }
         audioSource = null; videoSource = null; helper = null
-        audioTrack = null; videoTrackOut = null; videoSender = null
-        remoteTrack = null; localTrack = null
-        remoteSet = false
-        pendingIce.clear()
-        screenOn = false; camOn = false; remoteCam = false; remoteScreen = false
+        audioTrack = null; videoTrackOut = null
+        localTrack = null
+        mediaReady = false; joined = false
+        earlyIce.clear()
+        screenOn = false; camOn = false
         CallAudio.stop(ctx)
         CallService.stop(ctx)
     }
@@ -542,10 +699,12 @@ object CallManager {
     private fun reset() {
         main.removeCallbacks(timeout)
         main.removeCallbacks(connectTimeout)
+        main.removeCallbacks(aloneTimeout)
         minimized = false
-        micOn = true; screenOn = false; camOn = false; remoteCam = false; remoteScreen = false
+        micOn = true; screenOn = false; camOn = false
         frontCamera = true; startedAt = 0L; status = ""
-        remoteSet = false; pendingIce.clear()
+        mediaReady = false; joined = false; hadPeer = false; group = false
+        peers.clear(); earlyIce.clear()
     }
 
     /** Oturum kapanınca (çıkış) çağrılır. */
