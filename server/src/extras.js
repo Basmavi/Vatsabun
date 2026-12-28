@@ -265,7 +265,7 @@ function mount(c) {
       [id, u.id, sha(`${id}|e|${emailCode}`), phoneCode ? sha(`${id}|p|${phoneCode}`) : null, now() + 10 * 60 * 1000]);
     await sendCode(u.email, emailCode);
     if (phoneCode) {
-      try { await sms.sendSms(u.phone, `Vatsabun giris kodun: ${phoneCode}`); } catch (e) {
+      try { await sms.sendSms(u.phone, `VatsaBun giris kodun: ${phoneCode}`); } catch (e) {
         console.error('[sms]', e.message);
         // SMS gönderilemediyse bu adım atlanır (kullanıcı kilitli kalmasın)
         await db.query('UPDATE login_challenges SET phone_hash=NULL WHERE id=$1', [id]);

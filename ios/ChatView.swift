@@ -478,7 +478,7 @@ struct ChatView: View {
         case .videoPlay(let url):
             VideoViewer(url: url)
         case .share(let url):
-            ShareSheet(url: url)
+            FilePreview(url: url)
         }
     }
 

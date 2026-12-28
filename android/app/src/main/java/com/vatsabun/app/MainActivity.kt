@@ -52,7 +52,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(i: Intent?) {
         val id = i?.getStringExtra("chatId")
-        if (id != null) Repo.pendingOpen = id
+        if (id != null) { Repo.pendingOpen = id; Viewer.close() }
         if (i != null && (i.action == Intent.ACTION_SEND || i.action == Intent.ACTION_SEND_MULTIPLE)) {
             val uris = ArrayList<android.net.Uri>()
             @Suppress("DEPRECATION")
@@ -95,7 +95,7 @@ fun App() {
             }
         }
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            if (Repo.me == null) AuthScreen() else { SignedInRoot(); CallOverlay() }
+            if (Repo.me == null) { LaunchedEffect(Unit) { Viewer.close() }; AuthScreen() } else { SignedInRoot(); ViewerScreen(); CallOverlay() }
             SnackbarHost(
                 snack,
                 Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 76.dp),

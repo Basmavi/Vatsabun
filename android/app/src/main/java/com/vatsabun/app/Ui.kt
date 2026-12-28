@@ -150,7 +150,7 @@ fun isOfficialChat(c: Chat): Boolean = !c.isGroup && (Repo.otherMember(c)?.offic
 
 @Composable
 fun BrandLogo(size: Dp) {
-    Image(painter = painterResource(R.drawable.logo), contentDescription = "Vatsabun", modifier = Modifier.size(size))
+    Image(painter = painterResource(R.drawable.logo), contentDescription = "VatsaBun", modifier = Modifier.size(size))
 }
 
 @Composable

@@ -169,7 +169,7 @@ fun NewChatScreen(onBack: () -> Unit, onOpened: (String) -> Unit, onNewGroup: ()
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Text(
-                "Kişi, Vatsabun'a bu e-posta (veya eklediği telefon numarası) ile kayıt olmuş ve e-postasını doğrulamış olmalı.",
+                "Kişi, VatsaBun'a bu e-posta (veya eklediği telefon numarası) ile kayıt olmuş ve e-postasını doğrulamış olmalı.",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

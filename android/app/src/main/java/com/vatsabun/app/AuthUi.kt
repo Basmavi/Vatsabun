@@ -159,7 +159,7 @@ fun AuthScreen() {
             ) {
                 BrandLogo(96.dp)
                 Spacer(Modifier.height(8.dp))
-                Text("Vatsabun", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                Text("VatsaBun", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                 Text("Uçtan uca şifreli mesajlaşma", color = Color.White.copy(alpha = 0.92f), fontSize = 14.sp)
             }
         }
@@ -304,7 +304,7 @@ fun AuthScreen() {
             if (advanced) {
                 OutlinedTextField(
                     value = server, onValueChange = { server = it }, label = { Text("Sunucu adresi") },
-                    supportingText = { Text("Vatsabun sunucunun adresi (https://alan-adin.duckdns.org gibi)") },
+                    supportingText = { Text("VatsaBun sunucunun adresi (https://alan-adin.duckdns.org gibi)") },
                     singleLine = true, modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 )

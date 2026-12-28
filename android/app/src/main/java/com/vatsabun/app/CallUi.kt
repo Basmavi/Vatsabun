@@ -1,6 +1,19 @@
 package com.vatsabun.app
 
 import android.Manifest
+import kotlin.math.roundToInt
+import coil.request.ImageRequest
+import coil.compose.AsyncImage
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.graphics.Brush
 import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
@@ -57,7 +70,7 @@ import org.webrtc.RendererCommon
 import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoTrack
 
-private fun neededPerms(video: Boolean): Array<String> {
+internal fun neededPerms(video: Boolean): Array<String> {
     val l = arrayListOf(Manifest.permission.RECORD_AUDIO)
     if (video) l.add(Manifest.permission.CAMERA)
     if (Build.VERSION.SDK_INT >= 31) l.add(Manifest.permission.BLUETOOTH_CONNECT)
@@ -115,16 +128,75 @@ private fun VideoView(track: VideoTrack?, mirror: Boolean, fit: Boolean, modifie
 }
 
 @Composable
-private fun RoundBtn(ic: G, label: String, on: Boolean = false, bg: Color = Color(0x33FFFFFF), small: Boolean = false, onClick: () -> Unit) {
+internal fun RoundBtn(ic: G, label: String, on: Boolean = false, bg: Color = Color(0x33FFFFFF), small: Boolean = false, onClick: () -> Unit) {
+    val size = if (small) 46.dp else callButtonSize()
+    val shape = if (CallPrefs.on(Opt.BTN_SHAPE)) RoundedCornerShape(16.dp) else CircleShape
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
-            Modifier.size(if (small) 46.dp else 56.dp).clip(CircleShape).background(if (on) Color.White else bg).clickable { onClick() },
+            Modifier.size(size).clip(shape).background(if (on) Color.White else bg).clickable { onClick() },
             contentAlignment = Alignment.Center,
-        ) { Ic(ic, if (small) 22.dp else 26.dp, if (on) Color.Black else Color.White) }
-        if (!small) {
+        ) { Ic(ic, size * 0.46f, if (on) Color.Black else Color.White) }
+        if (!small && CallPrefs.on(Opt.LABELS)) {
             Spacer(Modifier.height(4.dp))
             Text(label, color = Color.White, fontSize = 11.sp)
         }
+    }
+}
+
+internal fun callButtonSize() = when (CallPrefs[Opt.BTN_SIZE]) { 0 -> 48.dp; 2 -> 68.dp; else -> 56.dp }
+
+internal fun callAvatarSize() = when (CallPrefs[Opt.AVATAR]) { 0 -> 0.dp; 1 -> 80.dp; 3 -> 160.dp; else -> 110.dp }
+
+internal fun callNameSize() = if (CallPrefs[Opt.NAME_SIZE] == 1) 32.sp else 24.sp
+
+internal val callGradients: List<Pair<String, List<Color>>> = listOf(
+    "Koyu" to listOf(Color(0xFF101418), Color(0xFF101418)),
+    "Yeşil" to listOf(Color(0xFF12533C), Color(0xFF101418)),
+    "Mor" to listOf(Color(0xFF3B2170), Color(0xFF101418)),
+    "Mavi" to listOf(Color(0xFF12427A), Color(0xFF101418)),
+    "Gün batımı" to listOf(Color(0xFF8A3A22), Color(0xFF2B1B4D)),
+    "Siyah" to listOf(Color.Black, Color.Black),
+    "Fotoğrafım" to listOf(Color(0xFF101418), Color(0xFF101418)),
+)
+
+/** Arama ekranının arka planı: hazır renk geçişi ya da kullanıcının fotoğrafı. */
+@Composable
+internal fun CallBackground(modifier: Modifier) {
+    val pick = CallPrefs[Opt.BG].coerceIn(0, callGradients.size - 1)
+    Box(modifier.background(Brush.verticalGradient(callGradients[pick].second))) {
+        if (pick == callGradients.size - 1) {
+            val ctx = LocalContext.current
+            val version = CallPrefs.backgroundVersion.value
+            val file = remember(version) { CallPrefs.backgroundFile(ctx) }
+            if (file.exists()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(ctx).data(file).memoryCacheKey("call_bg_$version").build(),
+                    contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                )
+                Box(Modifier.fillMaxSize().background(Color(0x80000000)))
+            }
+        }
+    }
+}
+
+/** "Yukarı kaydır" ile cevaplama/reddetme. */
+@Composable
+private fun SwipeUp(onDone: () -> Unit, content: @Composable () -> Unit) {
+    var dy by remember { mutableFloatStateOf(0f) }
+    val need = with(LocalDensity.current) { 90.dp.toPx() }
+    val done by rememberUpdatedState(onDone)
+    Column(
+        Modifier.offset { IntOffset(0, dy.roundToInt()) }.pointerInput(Unit) {
+            detectVerticalDragGestures(
+                onDragEnd = { if (-dy >= need) done(); dy = 0f },
+                onDragCancel = { dy = 0f },
+            ) { change, amount -> change.consume(); dy = (dy + amount).coerceIn(-need * 1.3f, 0f) }
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Yukarı kaydır", color = Color(0x99FFFFFF), fontSize = 11.sp)
+        Spacer(Modifier.height(10.dp))
+        content()
     }
 }
 
@@ -170,15 +242,22 @@ private fun GroupTile(p: CallPeer?, modifier: Modifier) {
 
 /** Tam ekran arama ekranı; oturum açık kök görünümünün üstünde durur. */
 @Composable
-fun CallOverlay() {
+fun CallOverlay(standalone: Boolean = false, onLeave: () -> Unit = {}) {
     val phase = CallManager.phase
     if (phase == CallPhase.IDLE) return
     val ctx = LocalContext.current
     val cfg = LocalConfiguration.current
     val compact = cfg.screenHeightDp < 520   // yatay / çok küçük ekran: tek sıra, etiketsiz düğmeler
     LaunchedEffect(cfg.orientation) { CallManager.onOrientation() }
-    BackHandler(enabled = !CallManager.minimized && phase != CallPhase.INCOMING && phase != CallPhase.ENDED) {
-        CallManager.minimized = true
+    // kilit ekranındaki arama penceresi hiç küçültülmez, oradan uygulamaya geçilir
+    val small = CallManager.minimized && !standalone
+    val leave = { CallManager.minimized = true; onLeave() }
+    BackHandler(enabled = !small && phase != CallPhase.INCOMING && phase != CallPhase.ENDED) { leave() }
+    val view = LocalView.current
+    val keepOn = CallPrefs.on(Opt.KEEP_ON)
+    DisposableEffect(keepOn) {
+        view.keepScreenOn = keepOn
+        onDispose { view.keepScreenOn = false }
     }
     var routes by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -198,7 +277,7 @@ fun CallOverlay() {
         if (r.resultCode == Activity.RESULT_OK && d != null) CallManager.startScreen(d)
     }
 
-    if (CallManager.minimized && phase != CallPhase.INCOMING && phase != CallPhase.ENDED) {
+    if (small && phase != CallPhase.INCOMING && phase != CallPhase.ENDED) {
         // Mesajlara dönüldü: üstte küçük "aramaya dön" çubuğu
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Row(
@@ -215,7 +294,8 @@ fun CallOverlay() {
         return
     }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF101418)).clickable(enabled = false) { }) {
+    Box(Modifier.fillMaxSize().clickable(enabled = false) { }) {
+        CallBackground(Modifier.fillMaxSize())
         // uzak görüntü
         val showGrid = CallManager.group && phase != CallPhase.INCOMING && phase != CallPhase.ENDED
         val showRemote = !CallManager.group && CallManager.remoteTrack != null && (CallManager.remoteCam || CallManager.remoteScreen)
@@ -227,14 +307,15 @@ fun CallOverlay() {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(if (compact) 4.dp else if (showGrid) 8.dp else 24.dp))
-            if (!showRemote && !showGrid && !compact) {
+            if (!showRemote && !showGrid && !compact && callAvatarSize() > 0.dp) {
                 Spacer(Modifier.height(40.dp))
-                Avatar(CallManager.peerName, 110.dp, group = CallManager.group)
+                Avatar(CallManager.peerName, callAvatarSize(), group = CallManager.group)
                 Spacer(Modifier.height(18.dp))
             }
-            Text(CallManager.peerName, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text(CallManager.peerName, color = Color.White, fontSize = callNameSize(), fontWeight = FontWeight.Bold)
             val line = when (phase) {
-                CallPhase.ACTIVE -> if (CallManager.status.isNotEmpty()) CallManager.status else callTime(now - CallManager.startedAt)
+                CallPhase.ACTIVE -> if (CallManager.status.isNotEmpty()) CallManager.status
+                    else if (CallPrefs.on(Opt.TIMER)) callTime(now - CallManager.startedAt) else ""
                 else -> CallManager.status
             }
             Text(line, color = Color(0xCCFFFFFF), fontSize = 15.sp)
@@ -250,9 +331,14 @@ fun CallOverlay() {
 
             if (phase == CallPhase.INCOMING) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 24.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    RoundBtn(G.PHONE_OFF, "Reddet", bg = Color(0xFFD93025)) { CallManager.reject() }
-                    RoundBtn(if (CallManager.video) G.VIDEO else G.PHONE, "Kabul et", bg = Color(0xFF1FA855)) {
-                        permLauncher.launch(neededPerms(CallManager.video))
+                    val answerIcon = if (CallManager.video) G.VIDEO else G.PHONE
+                    val answer = { permLauncher.launch(neededPerms(CallManager.video)) }
+                    if (CallPrefs.on(Opt.ANSWER)) {
+                        SwipeUp({ CallManager.reject() }) { RoundBtn(G.PHONE_OFF, "Reddet", bg = Color(0xFFD93025)) { } }
+                        SwipeUp(answer) { RoundBtn(answerIcon, "Kabul et", bg = Color(0xFF1FA855)) { } }
+                    } else {
+                        RoundBtn(G.PHONE_OFF, "Reddet", bg = Color(0xFFD93025)) { CallManager.reject() }
+                        RoundBtn(answerIcon, "Kabul et", bg = Color(0xFF1FA855)) { answer() }
                     }
                 }
             } else if (phase != CallPhase.ENDED) {
@@ -300,14 +386,18 @@ fun CallOverlay() {
         if (phase != CallPhase.INCOMING && phase != CallPhase.ENDED) {
             Box(
                 Modifier.align(Alignment.TopStart).statusBarsPadding().padding(8.dp).size(44.dp).clip(CircleShape)
-                    .background(Color(0x66000000)).clickable { CallManager.minimized = true },
+                    .background(Color(0x66000000)).clickable { leave() },
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Mesajlara dön", tint = Color.White) }
         }
         // kendi görüntüm (küçük pencere)
         if (!CallManager.group && CallManager.localTrack != null && CallManager.camOn && !CallManager.screenOn) {
+            val left = CallPrefs.on(Opt.SELF_SIDE)
+            val bigSelf = CallPrefs.on(Opt.SELF_SIZE) && !compact
             Box(
-                Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp).width(if (compact) 72.dp else 96.dp).height(if (compact) 100.dp else 136.dp)
+                Modifier.align(if (left) Alignment.TopStart else Alignment.TopEnd).statusBarsPadding()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp, top = if (left) 62.dp else 12.dp)
+                    .width(if (compact) 72.dp else if (bigSelf) 136.dp else 96.dp).height(if (compact) 100.dp else if (bigSelf) 192.dp else 136.dp)
                     .clip(RoundedCornerShape(12.dp)).background(Color.Black),
             ) {
                 VideoView(CallManager.localTrack, mirror = CallManager.frontCamera, fit = false, modifier = Modifier.fillMaxSize())

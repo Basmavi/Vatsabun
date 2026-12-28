@@ -1,5 +1,7 @@
 package com.vatsabun.app
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.key
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
@@ -45,7 +47,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
-/** "Bilgiler" sekmesi: profil, güvenlik, görünüm, arka plan, iletişim, hesap. */
+private class SettingsPage(val key: String, val icon: G, val title: String, val sub: String)
+
+private val settingsPages = listOf(
+    SettingsPage("profile", G.EDIT, "Profil ve gizlilik", "Fotoğraf, kim görebilir, iki aşamalı giriş"),
+    SettingsPage("security", G.LOCK, "Hesap ve güvenlik", "E-posta, şifreleme, kurtarma anahtarı, çıkış"),
+    SettingsPage("look", G.IMAGE, "Görünüm", "Tema ve renkler"),
+    SettingsPage("calls", G.PHONE, "Aramalar ve arama ekranı", "Tam ekran arama, görünüm, zil, titreşim"),
+    SettingsPage("notif", G.CHAT, "Bildirim ve arka plan", "Arka planda bağlı kalma, izinler"),
+    SettingsPage("data", G.UP, "Veri ve kalite", "Arama çözünürlüğü, veri tasarrufu"),
+    SettingsPage("news", G.COMMUNITY, "Duyurular", "VatsaBun duyuruları"),
+    SettingsPage("about", G.INFO, "Hakkında ve güncelleme", "Sürüm, sunucu, iletişim"),
+)
+
+/** "Bilgiler" sekmesi: üstte profil, altında alt alta ayar sayfaları. */
 @Composable
 fun InfoTab() {
     val me = Repo.me ?: return
@@ -53,144 +68,189 @@ fun InfoTab() {
     var confirmLogout by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        // Profil kartı
-        Row(
-            Modifier.fillMaxWidth().clickable { editing = true }.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Avatar(me.name, 64.dp, photo = Extra.userPhoto(me.id, me.avatarV))
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(me.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    if (me.official) { Spacer(Modifier.width(6.dp)); VerifiedBadge(18.dp) }
-                }
-                Text(me.about.ifEmpty { "Müsait" }, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-                Text("Düzenlemek için dokun", color = BrandOrange, fontSize = 12.sp)
-            }
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-        for ((ic, label, key) in listOf(Triple(G.STAR, "Yıldızlı mesajlar", "starred"), Triple(G.QR, "QR kodum / QR tara", "qr"))) {
-            Row(Modifier.fillMaxWidth().clickable { Nav.overlay = key }.padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Ic(ic, 22.dp); Spacer(Modifier.width(14.dp)); Text(label, fontSize = 16.sp)
-            }
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-        InfoRow("E-posta", me.email)
-        InfoRow("Telefon (isteğe bağlı)", me.phone ?: "Eklenmedi")
-
-        SectionTitle("GÜVENLİK")
-        InfoRow("Mesaj ve dosya şifreleme", "AES-256-GCM (cihazında şifrelenir, sunucu içeriği okuyamaz)")
-        InfoRow("Anahtar paylaşımı", "ECDH P-384 + HKDF-SHA512")
-        InfoRow("Bütünlük", "Dosyalar SHA-512 ile doğrulanır; parolan sunucuya gönderilmez (PBKDF2-SHA512)")
-
-        SectionTitle("HESAP KURTARMA")
-        var showRecovery by remember { mutableStateOf(false) }
-        InfoRow(
-            "Kurtarma anahtarı",
-            if (Repo.hasRecovery == true) "Oluşturuldu. Parolanı unutursan e-posta kodu + anahtarınla tüm mesajların geri gelir."
-            else "Henüz yok. Parolanı unutursan mesajların kurtarılamaz; bir anahtar oluşturmanı öneririz.",
-        )
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-            Button(onClick = { showRecovery = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(if (Repo.hasRecovery == true) "Yeni kurtarma anahtarı oluştur" else "Kurtarma anahtarı oluştur")
-            }
-        }
-        if (showRecovery) RecoveryKeyDialog { showRecovery = false }
-
-        SectionTitle("GÖRÜNÜM")
-        val themes = listOf("Sistem" to 0, "Açık" to 1, "Koyu" to 2, "Siyah" to 3)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            for ((label, v) in themes) {
-                Row(Modifier.clickable { Repo.setTheme(v) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = Repo.themeMode == v, onClick = { Repo.setTheme(v) })
-                    Text(label)
+    val page = Nav.settings
+    if (page == null) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            // Profil kartı
+            Row(
+                Modifier.fillMaxWidth().clickable { editing = true }.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Avatar(me.name, 64.dp, photo = Extra.userPhoto(me.id, me.avatarV))
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(me.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        if (me.official) { Spacer(Modifier.width(6.dp)); VerifiedBadge(18.dp) }
+                    }
+                    Text(me.about.ifEmpty { "Müsait" }, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                    Text("Düzenlemek için dokun", color = BrandOrange, fontSize = 12.sp)
                 }
             }
-        }
-
-        ProfileExtras()
-        AnnouncementsAndAdmin()
-
-        SectionTitle("RENKLER")
-        ColorRow("Üst bar ve vurgu", Repo.accentColor) { Repo.setColor("accent", it) }
-        ColorRow("Gönderdiğim mesaj", Repo.outColor) { Repo.setColor("out", it) }
-        ColorRow("Gelen mesaj", Repo.inColor) { Repo.setColor("in", it) }
-        ColorRow("Sohbet arka planı", Repo.bgColor) { Repo.setColor("bg", it) }
-        TextButton(onClick = { Repo.resetColors() }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Renkleri varsayılana döndür") }
-
-        SectionTitle("ARAMA VE VERİ")
-        var callQ by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Store.callQuality) }
-        var saver by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Store.dataSaver) }
-        Text(
-            "Arama ve ekran paylaşımı çözünürlüğü",
-            fontSize = 15.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-        for (q in listOf(100, 75, 50)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = callQ == q, onClick = { callQ = q; Store.callQuality = q })
-                Text("%$q" + if (q == 75) " (önerilen)" else "")
+            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+            for ((ic, label, key) in listOf(Triple(G.STAR, "Yıldızlı mesajlar", "starred"), Triple(G.QR, "QR kodum / QR tara", "qr"))) {
+                Row(Modifier.fillMaxWidth().clickable { Nav.overlay = key }.padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Ic(ic, 22.dp); Spacer(Modifier.width(14.dp)); Text(label, fontSize = 16.sp)
+                }
             }
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Veri tasarrufu", fontSize = 15.sp)
-                Text(
-                    "Aramalarda en düşük çözünürlük ve akıcılık, GIF'lerde küçük boy, resimler dokununca yüklenir.",
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+            for (p in settingsPages) {
+                Row(Modifier.fillMaxWidth().clickable { Nav.settings = p.key }.padding(16.dp, 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Ic(p.icon, 22.dp, BrandOrange)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(p.title, fontSize = 16.sp)
+                        Text(p.sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text("›", fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-            Switch(checked = saver, onCheckedChange = { saver = it; Store.dataSaver = it })
+            Spacer(Modifier.height(100.dp))
         }
-
-        SectionTitle("ARKA PLAN")
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Arka planda bağlı kal", fontSize = 15.sp)
-                Text(
-                    "Uygulama kapalıyken de mesaj bildirimi alırsın (küçük bir kalıcı bildirim gösterir).",
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    } else {
+        BackHandler { Nav.settings = null }
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().clickable { Nav.settings = null }.padding(16.dp, 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("‹", fontSize = 26.sp, color = BrandOrange)
+                Spacer(Modifier.width(12.dp))
+                Text(settingsPages.firstOrNull { it.key == page }?.title ?: "", fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
-            Switch(checked = Repo.backgroundOn, onCheckedChange = { Repo.setBackground(it) })
-        }
+            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+            key(page) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    when (page) {
+                        "profile" -> ProfileExtras()
+                        "security" -> {
+                            InfoRow("E-posta", me.email)
+                            InfoRow("Telefon (isteğe bağlı)", me.phone ?: "Eklenmedi")
 
-        SectionTitle("SUNUCU")
-        InfoRow("Adres", Api.baseUrl)
-        InfoRow("Durum", if (Repo.connected) "Bağlı" else "Bağlanıyor… (ücretsiz sunucu uykudaysa 1 dakikaya kadar sürebilir)")
+                            SectionTitle("GÜVENLİK")
+                            InfoRow("Mesaj ve dosya şifreleme", "AES-256-GCM (cihazında şifrelenir, sunucu içeriği okuyamaz)")
+                            InfoRow("Anahtar paylaşımı", "ECDH P-384 + HKDF-SHA512")
+                            InfoRow("Bütünlük", "Dosyalar SHA-512 ile doğrulanır; parolan sunucuya gönderilmez (PBKDF2-SHA512)")
 
-        SectionTitle("İLETİŞİM")
-        if (BuildConfig.CONTACT_EMAIL.isNotEmpty()) InfoRow("Geliştirici", BuildConfig.CONTACT_EMAIL)
-        InfoRow("Sürüm", "Vatsabun ${BuildConfig.VERSION_NAME}")
-        val updScope = androidx.compose.runtime.rememberCoroutineScope()
-        val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-            Button(
-                onClick = {
-                    val u = Updater.url
-                    if (u != null) { try { uriHandler.openUri(u) } catch (_: Exception) { } }
-                    else updScope.launch {
-                        Repo.notice = when (Updater.check(force = true)) {
-                            true -> "Yeni sürüm var! Üstteki banda dokun."
-                            false -> "Uygulama güncel."
-                            null -> "Güncelleme denetlenemedi (depo herkese açık olmalı)."
+                            SectionTitle("HESAP KURTARMA")
+                            var showRecovery by remember { mutableStateOf(false) }
+                            InfoRow(
+                                "Kurtarma anahtarı",
+                                if (Repo.hasRecovery == true) "Oluşturuldu. Parolanı unutursan e-posta kodu + anahtarınla tüm mesajların geri gelir."
+                                else "Henüz yok. Parolanı unutursan mesajların kurtarılamaz; bir anahtar oluşturmanı öneririz.",
+                            )
+                            Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                                Button(onClick = { showRecovery = true }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (Repo.hasRecovery == true) "Yeni kurtarma anahtarı oluştur" else "Kurtarma anahtarı oluştur")
+                                }
+                            }
+                            if (showRecovery) RecoveryKeyDialog { showRecovery = false }
+
+                            SectionTitle("HESAP")
+                            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { confirmLogout = true }, modifier = Modifier.fillMaxWidth()) { Text("Çıkış yap") }
+                                Button(
+                                    onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                ) { Text("Hesabımı sil") }
+                            }
+                        }
+                        "look" -> {
+                            SectionTitle("GÖRÜNÜM")
+                            val themes = listOf("Sistem" to 0, "Açık" to 1, "Koyu" to 2, "Siyah" to 3)
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                for ((label, v) in themes) {
+                                    Row(Modifier.clickable { Repo.setTheme(v) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        RadioButton(selected = Repo.themeMode == v, onClick = { Repo.setTheme(v) })
+                                        Text(label)
+                                    }
+                                }
+                            }
+
+                            SectionTitle("RENKLER")
+                            ColorRow("Üst bar ve vurgu", Repo.accentColor) { Repo.setColor("accent", it) }
+                            ColorRow("Gönderdiğim mesaj", Repo.outColor) { Repo.setColor("out", it) }
+                            ColorRow("Gelen mesaj", Repo.inColor) { Repo.setColor("in", it) }
+                            ColorRow("Sohbet arka planı", Repo.bgColor) { Repo.setColor("bg", it) }
+                            TextButton(onClick = { Repo.resetColors() }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Renkleri varsayılana döndür") }
+
+                        }
+                        "calls" -> CallSettings()
+                        "data" -> {
+                            SectionTitle("ARAMA KALİTESİ VE VERİ")
+                            var callQ by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Store.callQuality) }
+                            var saver by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Store.dataSaver) }
+                            Text(
+                                "Arama ve ekran paylaşımı çözünürlüğü",
+                                fontSize = 15.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            )
+                            for (q in listOf(100, 75, 50)) {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(selected = callQ == q, onClick = { callQ = q; Store.callQuality = q })
+                                    Text("%$q" + if (q == 75) " (önerilen)" else "")
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Veri tasarrufu", fontSize = 15.sp)
+                                    Text(
+                                        "Aramalarda en düşük çözünürlük ve akıcılık, GIF'lerde küçük boy, resimler dokununca yüklenir.",
+                                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(checked = saver, onCheckedChange = { saver = it; Store.dataSaver = it })
+                            }
+
+                        }
+                        "notif" -> {
+                            SectionTitle("ARKA PLAN")
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Arka planda bağlı kal", fontSize = 15.sp)
+                                    Text(
+                                        "Uygulama kapalıyken de mesaj bildirimi alırsın (küçük bir kalıcı bildirim gösterir).",
+                                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(checked = Repo.backgroundOn, onCheckedChange = { Repo.setBackground(it) })
+                            }
+
+                            SectionTitle("ARAMA VE BİLDİRİM İZİNLERİ")
+                            CallPermRows()
+                        }
+                        "news" -> AnnouncementsAndAdmin()
+                        "about" -> {
+                            SectionTitle("SUNUCU")
+                            InfoRow("Adres", Api.baseUrl)
+                            InfoRow("Durum", if (Repo.connected) "Bağlı" else "Bağlanıyor… (ücretsiz sunucu uykudaysa 1 dakikaya kadar sürebilir)")
+
+                            SectionTitle("İLETİŞİM")
+                            if (BuildConfig.CONTACT_EMAIL.isNotEmpty()) InfoRow("Geliştirici", BuildConfig.CONTACT_EMAIL)
+                            InfoRow("Sürüm", "VatsaBun ${BuildConfig.VERSION_NAME}")
+                            val updScope = androidx.compose.runtime.rememberCoroutineScope()
+                            val updCtx = androidx.compose.ui.platform.LocalContext.current
+                            Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                                Button(
+                                    onClick = {
+                                        if (Updater.url != null) Updater.install(updCtx)
+                                        else updScope.launch {
+                                            Repo.notice = when (Updater.check(force = true)) {
+                                                true -> "Yeni sürüm var! Üstteki banda dokun."
+                                                false -> "Uygulama güncel."
+                                                null -> "Güncelleme denetlenemedi (depo herkese açık olmalı)."
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(if (Updater.url != null) Updater.label() else if (Updater.checking) "Denetleniyor…" else "Güncellemeleri denetle") }
+                            }
+
                         }
                     }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (Updater.url != null) "Yeni sürümü indir (${Updater.latest})" else if (Updater.checking) "Denetleniyor…" else "Güncellemeleri denetle") }
+                    Spacer(Modifier.height(100.dp))
+                }
+            }
         }
-
-        SectionTitle("HESAP")
-        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { confirmLogout = true }, modifier = Modifier.fillMaxWidth()) { Text("Çıkış yap") }
-            Button(
-                onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-            ) { Text("Hesabımı sil") }
-        }
-        Spacer(Modifier.height(100.dp))
     }
 
     if (editing) EditProfileDialog(me) { editing = false }
@@ -375,6 +435,7 @@ private fun AnnouncementsAndAdmin() {
         Repo.loadBroadcasts()
         if (Repo.me?.official == true) Repo.loadBanned()
     }
+    if (Repo.broadcasts.isEmpty() && Repo.me?.official != true) InfoRow("Duyuru", "Henüz duyuru yok.")
     if (Repo.broadcasts.isNotEmpty()) {
         SectionTitle("VATSABUN DUYURULARI")
         for (b in Repo.broadcasts.take(5)) {

@@ -45,6 +45,8 @@ object CallAudio {
     var current by androidx.compose.runtime.mutableStateOf(0)
         private set
 
+    val onEar: Boolean get() = current == R_EAR
+
     /** Aramayı başlatırken: Bluetooth > kablolu > (görüntülüyse hoparlör, değilse ahize). */
     fun start(ctx: Context, video: Boolean) {
         val a = am(ctx)

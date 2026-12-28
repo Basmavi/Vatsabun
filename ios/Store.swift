@@ -1013,7 +1013,7 @@ final class Store: ObservableObject {
             var v = votes[num] ?? [:]
             v[j.str("userId")] = opts.isEmpty ? nil : opts
             votes[num] = v
-        case "broadcast": notice = "Vatsabun duyurusu: " + j.str("text")
+        case "broadcast": notice = "VatsaBun duyurusu: " + j.str("text")
         case "messages_expired":
             let id = j.str("chatId")
             let ids = Set((j["ids"] as? [NSNumber] ?? []).map { $0.intValue })

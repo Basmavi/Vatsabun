@@ -25,7 +25,7 @@ class CallService : Service() {
         )
         val n = NotificationCompat.Builder(this, Notifier.CH_SVC)
             .setSmallIcon(R.drawable.ic_stat_vatsabun)
-            .setContentTitle("Vatsabun araması")
+            .setContentTitle("VatsaBun araması")
             .setContentText(CallManager.peerName)
             .setContentIntent(open)
             .setOngoing(true)

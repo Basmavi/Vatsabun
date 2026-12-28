@@ -27,7 +27,7 @@ struct AuthView: View {
                 GradientBar {
                     VStack(spacing: 4) {
                         BrandLogo(size: 96)
-                        Text("Vatsabun").font(.system(size: 30, weight: .bold)).foregroundColor(.white).padding(.top, 4)
+                        Text("VatsaBun").font(.system(size: 30, weight: .bold)).foregroundColor(.white).padding(.top, 4)
                         Text("Uçtan uca şifreli mesajlaşma").font(.system(size: 14)).foregroundColor(Color.white.opacity(0.92))
                     }
                     .frame(maxWidth: .infinity)

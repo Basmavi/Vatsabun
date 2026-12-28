@@ -59,7 +59,7 @@ struct HomeScreen: View {
                 HStack(spacing: 10) {
                     BrandLogo(size: 34)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("Vatsabun").font(.system(size: 22, weight: .bold)).foregroundColor(.white)
+                        Text("VatsaBun").font(.system(size: 22, weight: .bold)).foregroundColor(.white)
                         Text(store.connected ? "Bağlı · uçtan uca şifreli" : "Bağlanıyor…")
                             .font(.system(size: 12))
                             .foregroundColor(Color.white.opacity(0.9))
@@ -458,7 +458,7 @@ struct NewChatScreen: View {
                     HLine()
                     UserSearch(actionLabel: "Sohbet başlat", onPick: open)
                     if !error.isEmpty { Text(error).foregroundColor(Theme.error) }
-                    Text("Kişi, Vatsabun'a bu e-posta (veya eklediği telefon numarası) ile kayıt olmuş ve e-postasını doğrulamış olmalı.")
+                    Text("Kişi, VatsaBun'a bu e-posta (veya eklediği telefon numarası) ile kayıt olmuş ve e-postasını doğrulamış olmalı.")
                         .font(.system(size: 12))
                         .foregroundColor(Theme.muted)
                 }
@@ -572,7 +572,7 @@ struct QrScreen: View {
         scanning = false
         let prefix = "vatsabun://u/"
         guard text.hasPrefix(prefix) else {
-            store.notice = "Bu bir Vatsabun kişi kodu değil."
+            store.notice = "Bu bir VatsaBun kişi kodu değil."
             return
         }
         let id = String(text.dropFirst(prefix.count))
@@ -647,7 +647,7 @@ struct ShareScreen: View {
             GradientBar {
                 HStack {
                     VStack(alignment: .leading) {
-                        Text("Vatsabun'a gönder").font(.system(size: 18, weight: .bold)).foregroundColor(.white)
+                        Text("VatsaBun'a gönder").font(.system(size: 18, weight: .bold)).foregroundColor(.white)
                         Text("\(what) - kimlere gitsin seç")
                             .font(.system(size: 12))
                             .foregroundColor(Color.white.opacity(0.9))

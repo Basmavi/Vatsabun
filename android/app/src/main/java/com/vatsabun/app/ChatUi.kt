@@ -1,6 +1,5 @@
 package com.vatsabun.app
 
-import android.content.ActivityNotFoundException
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -69,7 +68,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.core.content.FileProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -208,14 +206,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
             Repo.notice = "Dosya indiriliyor…"
             try {
                 val file = Repo.fetchFile(chatId, f)
-                val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
-                val i = Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(uri, f.mime)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                ctx.startActivity(i)
+                Viewer.open(file, f.name, f.mime)
                 Repo.notice = null
-            } catch (e: ActivityNotFoundException) {
-                Repo.notice = "Bu dosyayı açacak bir uygulama yok."
             } catch (e: Exception) {
                 Repo.notice = e.message ?: "Dosya açılamadı."
             }

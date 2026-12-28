@@ -26,7 +26,7 @@ class ConnectionService : Service() {
         )
         val n = NotificationCompat.Builder(this, Notifier.CH_SVC)
             .setSmallIcon(R.drawable.ic_stat_vatsabun)
-            .setContentTitle("Vatsabun")
+            .setContentTitle("VatsaBun")
             .setContentText("Mesajlar için bağlı")
             .setContentIntent(open)
             .setOngoing(true)

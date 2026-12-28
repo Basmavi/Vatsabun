@@ -31,7 +31,7 @@ HTTPS otomatik, alan adı gerekmez.
 
 ## 5) APK
 1. GitHub deposu → **Settings → Secrets and variables → Actions → Variables** → `SERVER_URL` = Render adresin (sonunda `/` yok).
-2. **Actions → Vatsabun → Run workflow** → Artifacts'tan `Vatsabun-APK`'yı indir, `Vatsabun.apk`'yı kur → kayıt ol → e-postadaki kodu gir.
+2. **Actions → VatsaBun → Run workflow** → Artifacts'tan `Vatsabun-APK`'yı indir, `Vatsabun.apk`'yı kur → kayıt ol → e-postadaki kodu gir.
 `keepalive.yml` aynı `SERVER_URL`'yi kullanır; ayrıca bir şey yapma.
 
 ## 6) Bakım ve yedek
@@ -120,7 +120,7 @@ Tarayıcıda `https://ALAN_ADIN` → `{"ok":true}`. Sertifika ilk açılışta ~
 
 ## 7) APK (iki yol için de aynı)
 1. GitHub deposu → **Settings → Secrets and variables → Actions → Variables** → `SERVER_URL` = `https://ALAN_ADIN` (sonunda `/` yok).
-2. **Actions → Vatsabun → Run workflow** → Artifacts'tan `Vatsabun-APK` indir, `Vatsabun.apk`'yı kur → kayıt ol → e-postadaki kodu gir.
+2. **Actions → VatsaBun → Run workflow** → Artifacts'tan `Vatsabun-APK` indir, `Vatsabun.apk`'yı kur → kayıt ol → e-postadaki kodu gir.
 
 ## 8) Bakım
 ```bash
@@ -191,7 +191,7 @@ Kaynaklar `ios/` klasöründe, derleme betiği `ios/build.sh` (Xcode projesi yok
 1. Zip'i depoya yükle.
 2. Depoda `.github/workflows/vatsabun.yml` dosyasını oluştur ve gönderilen içeriği **bir kez** yapıştır (zip bu klasöre yazamaz).
 3. Eski `ac.yml`, `build.yml`, `ios.yml`, `releases.yml` dosyalarını sil (`keepalive.yml` kalsın).
-4. **Actions → Vatsabun → Run workflow**: zip açılır, APK ve IPA derlenir, ikisi tek sürümde yayınlanır.
+4. **Actions → VatsaBun → Run workflow**: zip açılır, APK ve IPA derlenir, ikisi tek sürümde yayınlanır.
 5. Derleme hata verirse iş akışı sayfasının altındaki hata özetinin ekran görüntüsünü al.
 6. GIF için `KLIPY_KEY` gizli anahtarı aynen kullanılır.
 7. Uygulama içi güncelleme denetimi için depo herkese açık olmalı.
@@ -206,3 +206,21 @@ iOS sınırları:
 - Hiçbiri gerçek cihazda denenmedi.
 
 Oturum anahtarları Anahtarlık'ta saklanır; Anahtarlık çalışmazsa uygulamanın korumalı dosya alanına yazılır.
+
+## 2.7: tam ekran arama ve uygulama içinden güncelleme
+
+- `.github/workflows/vatsabun.yml` dosyasını yeni hâliyle **bir kez** elle yapıştır (silip yeniden oluşturma, düzenle). Sonraki sürümlerde gerek kalmaz; sürüm numarası `android/app/build.gradle.kts`, notlar `RELEASE_NOTES.md` dosyasından okunur.
+- 2.7'ye ilk geçiş elle: eski sürüm GitHub sayfasını açar, `VatsaBun.apk`'yı indirip üstüne kur (uygulamayı silme). Sonraki güncellemeler uygulamanın içinden kurulur.
+- İlk uygulama içi güncellemede Android "bu kaynaktan yüklemeye izin ver" ister. Bazı telefonlar (ör. Xiaomi/POCO) kurulum onayı da sorabilir.
+- Gelen arama ekranı için: Bilgiler > Aramalar ve arama ekranı bölümündeki izinleri aç. Xiaomi/POCO'da "Kilit ekranında göster", "arka planda açılır pencere" ve otomatik başlatma da açık olmalı. "Arka planda bağlı kal" kapalıysa uygulama kapalıyken arama gelmez.
+- iOS'ta uygulama kapalıyken arama ekranı açılamaz (ücretli Apple geliştirici hesabı gerekir).
+- İmza anahtarı depoda olduğu için VatsaBun APK'sını yalnızca kendi deponun sürümlerinden kur.
+
+## 2.8: dosyalar uygulamanın içinde
+
+- `.github/workflows/vatsabun.yml` içindeki `gradle-version` değeri **8.13** oldu. Dosyayı GitHub'da düzenleyip yeni hâlini yapıştır (silip yeniden oluşturma). Eski hâliyle Android derlemesi hata verir.
+- Android: HTML, Firefox motoruyla açılır. Betik ve internet kapalıdır; güvendiğin dosyada "Tam mod"a bas.
+- Word, Excel, PowerPoint dosyalarında yalnız metin gösterilir. ZIP içindeki dosyalar tek tek açılır.
+- Firefox motoru yalnız 64 bit ARM telefonlarda çalışır; 32 bit telefonda HTML'in kaynağı gösterilir.
+- Motor yüzünden APK çok büyür; ilk güncellemeyi Wi-Fi'de indir.
+- iOS'ta Firefox motoru yoktur; dosyalar Apple'ın önizlemesiyle uygulama içinde açılır.

@@ -2,8 +2,6 @@ package com.vatsabun.app
 
 import android.content.Context
 import android.content.Intent
-import android.media.Ringtone
-import android.media.RingtoneManager
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
@@ -104,7 +102,6 @@ object CallManager {
     private var helper: SurfaceTextureHelper? = null
     private var capturer: VideoCapturer? = null
     private var capturing = false
-    private var ringtone: Ringtone? = null
     private var mediaReady = false
     private var joined = false   // grup: sunucudaki odaya katılma isteği gönderildi
     private var hadPeer = false
@@ -182,7 +179,7 @@ object CallManager {
         chatId = chat.id
         peerName = Repo.title(chat)
         video = withVideo
-        camOn = withVideo
+        camOn = withVideo && !CallPrefs.on(Opt.CAM_OFF)
         isCaller = true
         callId = UUID.randomUUID().toString().take(24)
         if (other == null) {
@@ -190,6 +187,7 @@ object CallManager {
             status = "Bağlanıyor..."
             CallService.update(ctx, camera = false, projection = false)
             CallAudio.start(ctx, true)
+            watchProximity()
             prepare { joinRoom() }
         } else {
             peerId = other.id
@@ -198,7 +196,8 @@ object CallManager {
             send("invite")
             main.postDelayed(timeout, 45000)
             CallService.update(ctx, camera = false, projection = false)
-            CallAudio.start(ctx, withVideo)
+            CallAudio.start(ctx, withVideo || CallPrefs.on(Opt.SPEAKER))
+            watchProximity()
         }
     }
 
@@ -209,9 +208,10 @@ object CallManager {
         main.removeCallbacks(timeout)
         phase = CallPhase.CONNECTING
         status = "Bağlanıyor..."
-        camOn = video
+        camOn = video && !CallPrefs.on(Opt.CAM_OFF)
         CallService.update(ctx, camera = false, projection = false)
-        CallAudio.start(ctx, video || group)
+        CallAudio.start(ctx, video || group || CallPrefs.on(Opt.SPEAKER))
+        watchProximity()
         prepare {
             if (group) joinRoom()
             else {
@@ -337,7 +337,8 @@ object CallManager {
         status = if (isGroup) (if (withVideo) "Görüntülü grup araması" else "Sesli grup araması")
         else (if (withVideo) "Görüntülü arama" else "Sesli arama")
         startRing()
-        Notifier.incomingCall(ctx, chatId, peerName, video)
+        // uygulama ekrandaysa arama ekranı zaten görünür; değilse bildirim ve tam ekran açılır
+        if (!Repo.appForeground) Notifier.incomingCall(ctx, chatId, peerName, video)
         main.postDelayed(timeout, 45000)
     }
 
@@ -441,7 +442,7 @@ object CallManager {
         helper = SurfaceTextureHelper.create("capture", eglBase.eglBaseContext)
         videoTrackOut = f.createVideoTrack("v0", videoSource).also { it.setEnabled(true) }
         mediaReady = true
-        if (video) startCamera()
+        if (video && camOn) startCamera()
     }
 
     /** Bu kişi için bağlantı yoksa kurar. */
@@ -500,6 +501,7 @@ object CallManager {
                     main.removeCallbacks(connectTimeout)
                     phase = CallPhase.ACTIVE
                     startedAt = System.currentTimeMillis()
+                    CallFx.buzz(ctx)
                 }
                 status = ""
                 announceVideo()
@@ -673,6 +675,7 @@ object CallManager {
         main.removeCallbacks(aloneTimeout)
         cleanup()
         phase = CallPhase.ENDED
+        if (had == CallPhase.ACTIVE) CallFx.buzz(ctx)
         status = text.ifEmpty { "Arama bitti" }
         if (had == CallPhase.INCOMING && text == "Cevapsız arama") {
             Sounds.received()
@@ -692,6 +695,8 @@ object CallManager {
         mediaReady = false; joined = false
         earlyIce.clear()
         screenOn = false; camOn = false
+        main.removeCallbacks(proximityTick)
+        CallFx.proximity(ctx, false)
         CallAudio.stop(ctx)
         CallService.stop(ctx)
     }
@@ -701,8 +706,8 @@ object CallManager {
         main.removeCallbacks(connectTimeout)
         main.removeCallbacks(aloneTimeout)
         minimized = false
-        micOn = true; screenOn = false; camOn = false
-        frontCamera = true; startedAt = 0L; status = ""
+        micOn = !CallPrefs.on(Opt.MIC_OFF); screenOn = false; camOn = false
+        frontCamera = !CallPrefs.on(Opt.BACK_CAM); startedAt = 0L; status = ""
         mediaReady = false; joined = false; hadPeer = false; group = false
         peers.clear(); earlyIce.clear()
     }
@@ -714,18 +719,27 @@ object CallManager {
     }
 
     // ---------- zil ----------
-    private fun startRing() {
-        try {
-            val r = RingtoneManager.getRingtone(ctx, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
-            if (android.os.Build.VERSION.SDK_INT >= 28) r.isLooping = true
-            r.play()
-            ringtone = r
-        } catch (_: Exception) { }
+    private fun startRing() = CallFx.startRing(ctx)
+
+    private fun stopRing() = CallFx.stopRing(ctx)
+
+    /** Sesli aramada telefon kulaktayken ekran kapansın; arama sürdükçe saniyede bir güncellenir. */
+    private val proximityTick = object : Runnable {
+        override fun run() {
+            val live = phase == CallPhase.OUTGOING || phase == CallPhase.CONNECTING || phase == CallPhase.ACTIVE
+            CallFx.proximity(ctx, live && !video && !camOn && !screenOn && CallAudio.onEar && CallPrefs.on(Opt.PROXIMITY))
+            if (live) main.postDelayed(this, 1000)
+        }
     }
 
-    private fun stopRing() {
-        try { ringtone?.stop() } catch (_: Exception) { }
-        ringtone = null
+    private fun watchProximity() {
+        main.removeCallbacks(proximityTick)
+        main.postDelayed(proximityTick, 300)
+    }
+
+    /** Uygulama çalan aramadayken arka plana alınırsa bildirim yine çıksın. */
+    fun onBackground() {
+        if (phase == CallPhase.INCOMING) Notifier.incomingCall(ctx, chatId, peerName, video)
     }
 
     open class Obs : SdpObserver {

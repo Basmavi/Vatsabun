@@ -14,6 +14,24 @@ struct BannedUser: Identifiable {
     let name: String
 }
 
+struct SettingsPage: Identifiable {
+    let id: String
+    let icon: G
+    let title: String
+    let sub: String
+}
+
+private let settingsPages = [
+    SettingsPage(id: "profile", icon: .edit, title: "Profil ve gizlilik", sub: "Fotoğraf, kim görebilir"),
+    SettingsPage(id: "security", icon: .lock, title: "Hesap ve güvenlik", sub: "E-posta, kurtarma anahtarı, iki adımlı giriş, çıkış"),
+    SettingsPage(id: "look", icon: .image, title: "Görünüm", sub: "Tema ve renkler"),
+    SettingsPage(id: "calls", icon: .phone, title: "Aramalar ve arama ekranı", sub: "Görünüm, zil, titreşim"),
+    SettingsPage(id: "notif", icon: .chat, title: "Bildirim ve arka plan", sub: "iOS sınırları"),
+    SettingsPage(id: "data", icon: .up, title: "Veri ve kalite", sub: "Arama çözünürlüğü, veri tasarrufu"),
+    SettingsPage(id: "news", icon: .community, title: "Duyurular", sub: "VatsaBun duyuruları"),
+    SettingsPage(id: "about", icon: .info, title: "Hakkında ve güncelleme", sub: "Sürüm, sunucu, iletişim"),
+]
+
 private enum InfoDialog {
     case edit, logout, delete, recovery, people, color(String)
     case twoFactor(Bool)
@@ -35,6 +53,7 @@ struct SettingsView: View {
     @AppStorage("callQuality") var callQuality = 75
     @AppStorage("dataSaver") var dataSaver = false
     @State private var dialog: InfoDialog? = nil
+    @State var page: String? = nil
     @State var pickPhoto = false
     @State var visibility = "everyone"
     @State var allow: Set<String> = []
@@ -45,38 +64,95 @@ struct SettingsView: View {
     @State var found: [Person] = []
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Group {
-                    profileCard
-                    HLine()
-                    navRow(.star, "Yıldızlı mesajlar") { store.push(.starred) }
-                    navRow(.qr, "QR kodum / QR tara") { store.push(.qr) }
-                    HLine()
-                    InfoRow(title: "E-posta", value: store.me?.email ?? "")
-                    InfoRow(title: "Telefon (isteğe bağlı)", value: (store.me?.phone ?? "").isEmpty ? "Eklenmedi" : (store.me?.phone ?? ""))
-                }
-                Group {
-                    securitySection
-                    appearanceSection
-                    photoSection
-                    privacySection
-                    twoFactorSection
-                    announcementSection
-                    adminSection
-                }
-                Group {
-                    colorSection
-                    callSection
-                    aboutSection
-                    accountSection
-                }
-            }
-            .padding(.bottom, 100)
+        Group {
+            if let p = page { subPage(p) } else { mainList }
         }
         .overlay(dialogView)
         .sheet(isPresented: $pickPhoto) { PhotoPicker(videos: false, done: setPhoto) }
         .task { await load() }
+    }
+
+    var mainList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                profileCard
+                HLine()
+                navRow(.star, "Yıldızlı mesajlar") { store.push(.starred) }
+                navRow(.qr, "QR kodum / QR tara") { store.push(.qr) }
+                HLine()
+                ForEach(settingsPages) { p in pageRow(p) }
+            }
+            .padding(.bottom, 100)
+        }
+    }
+
+    func pageRow(_ p: SettingsPage) -> some View {
+        Button { page = p.id } label: {
+            HStack(spacing: 14) {
+                Ic(p.icon, 22, Theme.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(p.title).font(.system(size: 16)).foregroundColor(Theme.onSurface)
+                    Text(p.sub).font(.system(size: 12)).foregroundColor(Theme.muted)
+                }
+                Spacer()
+                Text("›").font(.system(size: 22)).foregroundColor(Theme.muted)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+    }
+
+    func subPage(_ p: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { page = nil } label: {
+                HStack(spacing: 12) {
+                    Text("‹").font(.system(size: 26)).foregroundColor(Theme.orange)
+                    Text(settingsPages.first { $0.id == p }?.title ?? "").font(.system(size: 18, weight: .bold)).foregroundColor(Theme.onSurface)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            HLine()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    pageContent(p)
+                }
+                .padding(.bottom, 100)
+            }
+            .id(p)
+        }
+    }
+
+    @ViewBuilder func pageContent(_ p: String) -> some View {
+        switch p {
+        case "profile":
+            photoSection
+            privacySection
+        case "security":
+            InfoRow(title: "E-posta", value: store.me?.email ?? "")
+            InfoRow(title: "Telefon (isteğe bağlı)", value: (store.me?.phone ?? "").isEmpty ? "Eklenmedi" : (store.me?.phone ?? ""))
+            securitySection
+            twoFactorSection
+            accountSection
+        case "look":
+            appearanceSection
+            colorSection
+        case "calls":
+            CallSettingsSection()
+        case "notif":
+            SectionTitle("ARKA PLAN")
+            note("iOS, kapalı uygulamaya ücretli Apple geliştirici hesabı olmadan bildirim göndertmez. Uygulama arka plana geçince kısa bir süre bağlı kalır.")
+        case "data":
+            callSection
+        case "news":
+            announcementSection
+            adminSection
+        default:
+            aboutSection
+        }
     }
 
     func navRow(_ icon: G, _ label: String, action: @escaping () -> Void) -> some View {
@@ -284,7 +360,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder var callSection: some View {
-        SectionTitle("ARAMA VE VERİ")
+        SectionTitle("ARAMA KALİTESİ VE VERİ")
         Text("Arama ve ekran paylaşımı çözünürlüğü").font(.system(size: 15)).padding(.horizontal, 16).padding(.vertical, 4)
         VStack(alignment: .leading, spacing: 0) {
             ForEach([100, 75, 50], id: \.self) { q in
@@ -305,14 +381,12 @@ struct SettingsView: View {
     }
 
     @ViewBuilder var aboutSection: some View {
-        SectionTitle("ARKA PLAN")
-        note("iOS, kapalı uygulamaya ücretli Apple geliştirici hesabı olmadan bildirim göndertmez. Uygulama arka plana geçince kısa bir süre bağlı kalır.")
         SectionTitle("SUNUCU")
         InfoRow(title: "Adres", value: server)
         InfoRow(title: "Durum", value: store.connected ? "Bağlı" : "Bağlanıyor… (ücretsiz sunucu uykudaysa 1 dakikaya kadar sürebilir)")
         SectionTitle("İLETİŞİM")
         if !contactEmail.isEmpty { InfoRow(title: "Geliştirici", value: contactEmail) }
-        InfoRow(title: "Sürüm", value: "Vatsabun \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (build \(Updater.build))")
+        InfoRow(title: "Sürüm", value: "VatsaBun \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (build \(Updater.build))")
         MButton(title: updater.url != nil ? "Yeni sürümü indir (\(updater.latest))" : (updater.checking ? "Denetleniyor…" : "Güncellemeleri denetle")) {
             if let u = updater.url {
                 UIApplication.shared.open(u)

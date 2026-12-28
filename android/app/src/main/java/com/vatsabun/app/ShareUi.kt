@@ -42,7 +42,7 @@ fun ShareScreen() {
         GradientBar {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Vatsabun'a gönder", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("VatsaBun'a gönder", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text("$what - kimlere gitsin seç", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp)
                 }
                 TextButton(onClick = { Repo.clearShare() }) { Text("Vazgeç", color = Color.White) }

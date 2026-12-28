@@ -93,6 +93,8 @@ final class CallManager: ObservableObject {
     private var earlyIce: [String: [RTCIceCandidate]] = [:]
     private var iceServers: [RTCIceServer] = []
     private var ringTimer: Timer? = nil
+    private var flashTimer: Timer? = nil
+    private var flashOn = false
     private var timeout: Task<Void, Never>? = nil
     private var serial = 0
 
@@ -148,7 +150,7 @@ final class CallManager: ObservableObject {
             chatId = chat.id
             peerName = st.title(chat)
             video = withVideo
-            camOn = withVideo
+            camOn = withVideo && !CallPrefs.shared.on(.camOff)
             isCaller = true
             callId = String(UUID().uuidString.lowercased().prefix(24))
             if group {
@@ -178,7 +180,7 @@ final class CallManager: ObservableObject {
                 finish("")
                 return
             }
-            camOn = video
+            camOn = video && !CallPrefs.shared.on(.camOff)
             if !(await prepare()) { return }
             if group {
                 joinRoom()
@@ -402,10 +404,11 @@ final class CallManager: ObservableObject {
         videoSource = source
         videoTrackOut = f.videoTrack(with: source, trackId: "v0")
         mediaReady = true
-        UIApplication.shared.isIdleTimerDisabled = true
-        if video { startCamera() }
+        UIApplication.shared.isIdleTimerDisabled = CallPrefs.shared.on(.keepOn)
+        if video && camOn { startCamera() }
         // Goruntulu/grup: hoparlor, sesli birebir: ahize
-        setRoute(video || group ? "speaker" : "ear")
+        setRoute(video || group || CallPrefs.shared.on(.speaker) ? "speaker" : "ear")
+        updateProximity()
     }
 
     private func addPeer(_ userId: String) -> CallPeer? {
@@ -468,6 +471,7 @@ final class CallManager: ObservableObject {
                 timeout?.cancel()
                 startedAt = Date()
                 phase = .active
+                buzz()
             }
             announceVideo()
             applyBitrate()
@@ -533,6 +537,7 @@ final class CallManager: ObservableObject {
 
     // MARK: - Kamera / ekran / ses
     private func announceVideo() {
+        updateProximity()
         if !inCall { return }
         let data = CallManager.json(["cam": camOn && !screenOn, "screen": screenOn])
         if group {
@@ -688,19 +693,71 @@ final class CallManager: ObservableObject {
             let type: AVAudioSession.Port = id == "bt" ? .bluetoothHFP : (id == "wired" ? .headsetMic : .builtInMic)
             if let input = inputs.first(where: { $0.portType == type }) { try? s.setPreferredInput(input) }
         }
+        updateProximity()
         refresh()
     }
 
     // MARK: - Zil
     private func startRing() {
         stopRing()
-        AudioServicesPlayAlertSound(1005)
-        ringTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { _ in AudioServicesPlayAlertSound(1005) }
+        ringOnce()
+        ringTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { _ in
+            Task { @MainActor in CallManager.shared.ringOnce() }
+        }
+        if CallPrefs.shared.on(.flash) {
+            flashTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: true) { _ in
+                Task { @MainActor in CallManager.shared.blink() }
+            }
+        }
+    }
+
+    private func ringOnce() {
+        if phase != .incoming { return }
+        let prefs = CallPrefs.shared
+        let pick = min(max(prefs.value(.tone), 0), callTones.count - 1)
+        let sound = SystemSoundID(callTones[pick].1)
+        if sound != 0 {
+            // AlertSound titresimle birlikte calar, SystemSound yalniz ses
+            if prefs.on(.vibrate) { AudioServicesPlayAlertSound(sound) } else { AudioServicesPlaySystemSound(sound) }
+        } else if prefs.on(.vibrate) {
+            AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+        }
+    }
+
+    private func blink() {
+        if flashTimer == nil { return }
+        flashOn.toggle()
+        torch(flashOn)
+    }
+
+    private func torch(_ on: Bool) {
+        guard let device = AVCaptureDevice.default(for: .video), device.hasTorch else { return }
+        if (try? device.lockForConfiguration()) != nil {
+            device.torchMode = on ? .on : .off
+            device.unlockForConfiguration()
+        }
     }
 
     private func stopRing() {
         ringTimer?.invalidate()
         ringTimer = nil
+        if flashTimer != nil {
+            flashTimer?.invalidate()
+            flashTimer = nil
+            flashOn = false
+            torch(false)
+        }
+    }
+
+    private func buzz() {
+        if CallPrefs.shared.on(.buzz) { AudioServicesPlaySystemSound(kSystemSoundID_Vibrate) }
+    }
+
+    /// Sesli aramada telefon kulaktayken ekran kapansin.
+    private func updateProximity() {
+        let want = inCall && phase != .incoming && phase != .ended && !video && !camOn && !screenOn
+            && route == "ear" && CallPrefs.shared.on(.proximity)
+        UIDevice.current.isProximityMonitoringEnabled = want
     }
 
     // MARK: - Bitis
@@ -709,6 +766,7 @@ final class CallManager: ObservableObject {
         serial += 1
         timeout?.cancel()
         stopRing()
+        if phase == .active { buzz() }
         cleanup()
         status = text.isEmpty ? "Arama bitti" : text
         minimized = false
@@ -739,15 +797,16 @@ final class CallManager: ObservableObject {
         earlyIce = [:]
         camOn = false
         UIApplication.shared.isIdleTimerDisabled = false
+        UIDevice.current.isProximityMonitoringEnabled = false
     }
 
     private func reset() {
         serial += 1
         timeout?.cancel()
-        micOn = true
+        micOn = !CallPrefs.shared.on(.micOff)
         screenOn = false
         camOn = false
-        frontCamera = true
+        frontCamera = !CallPrefs.shared.on(.backCam)
         startedAt = nil
         status = ""
         mediaReady = false

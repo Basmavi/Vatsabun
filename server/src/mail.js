@@ -1,7 +1,7 @@
 'use strict';
 // E-posta doğrulama kodu gönderimi.
 // Birçok barındırıcı SMTP portlarını (25/465/587) kapattığı için HTTP API'li servisler kullanılır:
-//   1) Brevo   : BREVO_API_KEY  + MAIL_FROM ("Vatsabun <senin@adresin.com>", Brevo'da doğrulanmış gönderici)
+//   1) Brevo   : BREVO_API_KEY  + MAIL_FROM ("VatsaBun <senin@adresin.com>", Brevo'da doğrulanmış gönderici)
 //   2) Resend  : RESEND_API_KEY + MAIL_FROM (doğrulanmış alan adı gerekir)
 //   3) Hiçbiri tanımlı değilse kod, sunucu günlüğüne (docker compose logs app) yazılır; sadece sunucu sahibi görür.
 // MAIL_MODE=memory test içindir: kodlar bellekte tutulur.
@@ -10,12 +10,12 @@ const testInbox = new Map();
 
 function parseFrom(from) {
   const m = /^\s*(.*?)\s*<([^>]+)>\s*$/.exec(from || '');
-  return m ? { name: m[1] || 'Vatsabun', email: m[2] } : { name: 'Vatsabun', email: (from || '').trim() };
+  return m ? { name: m[1] || 'VatsaBun', email: m[2] } : { name: 'VatsaBun', email: (from || '').trim() };
 }
 
 async function sendCode(email, code) {
-  const subject = 'Vatsabun doğrulama kodun';
-  const text = `Vatsabun doğrulama kodun: ${code}\n\nBu kod 10 dakika geçerlidir. Bunu sen istemediysen bu e-postayı yok sayabilirsin.`;
+  const subject = 'VatsaBun doğrulama kodun';
+  const text = `VatsaBun doğrulama kodun: ${code}\n\nBu kod 10 dakika geçerlidir. Bunu sen istemediysen bu e-postayı yok sayabilirsin.`;
   const from = process.env.MAIL_FROM;
 
   if (process.env.MAIL_MODE === 'memory') {
@@ -35,7 +35,7 @@ async function sendCode(email, code) {
     const r = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ from: from || 'Vatsabun <onboarding@resend.dev>', to: [email], subject, text }),
+      body: JSON.stringify({ from: from || 'VatsaBun <onboarding@resend.dev>', to: [email], subject, text }),
     });
     if (!r.ok) throw new Error(`Resend ${r.status}: ${(await r.text()).slice(0, 200)}`);
     return 'resend';

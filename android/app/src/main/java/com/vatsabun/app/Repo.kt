@@ -173,10 +173,11 @@ object Repo {
     fun onForeground(fg: Boolean) {
         appForeground = fg
         if (me == null) return
+        if (!fg) CallManager.onBackground()
         if (fg) {
             connectWs()
             scope.launch { refreshChats() }
-        } else if (!Store.background) {
+        } else if (!Store.background && !CallManager.inCall) {
             disconnectWs()
         }
     }
@@ -1271,7 +1272,7 @@ object Repo {
             "broadcast" -> {
                 val t = j.optString("text")
                 broadcasts.add(0, Broadcast(j.optString("id"), t, j.optDouble("createdAt", 0.0).toLong()))
-                notice = "Vatsabun duyurusu: " + t
+                notice = "VatsaBun duyurusu: " + t
             }
             "poll_vote" -> {
                 val mid = j.optInt("messageId"); val uid = j.optString("userId")

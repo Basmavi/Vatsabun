@@ -78,6 +78,8 @@ import java.security.MessageDigest
 /** Tam ekran kaplamalar (kanallar, yıldızlılar, QR). */
 object Nav {
     var overlay by mutableStateOf<String?>(null)
+    /** "Bilgiler" sekmesinde açık olan ayar sayfası. */
+    var settings by mutableStateOf<String?>(null)
 }
 
 // ───────────────────────── Anket ─────────────────────────
@@ -423,7 +425,7 @@ fun QrScreen(onBack: () -> Unit, onOpened: (String) -> Unit) {
     val scan = rememberLauncherForActivityResult(ScanContract()) { r ->
         val txt = r.contents ?: return@rememberLauncherForActivityResult
         val id = txt.removePrefix("vatsabun://u/").takeIf { txt.startsWith("vatsabun://u/") && it.isNotBlank() }
-        if (id == null) { Repo.notice = "Bu bir Vatsabun kişi kodu değil."; return@rememberLauncherForActivityResult }
+        if (id == null) { Repo.notice = "Bu bir VatsaBun kişi kodu değil."; return@rememberLauncherForActivityResult }
         scope.launch {
             try { onOpened(Repo.openDirect(fetchUser(id))) } catch (e: Exception) { Repo.notice = errorText(e) }
         }

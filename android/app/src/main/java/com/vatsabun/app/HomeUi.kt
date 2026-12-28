@@ -1,5 +1,6 @@
 package com.vatsabun.app
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -55,7 +56,7 @@ fun HomeScreen(onOpenChat: (String) -> Unit, onNewChat: () -> Unit, onNewGroup: 
                     BrandLogo(34.dp)
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Vatsabun", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Text("VatsaBun", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         Text(
                             if (Repo.connected) "Bağlı · uçtan uca şifreli" else "Bağlanıyor…",
                             color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp,
@@ -90,7 +91,7 @@ fun HomeScreen(onOpenChat: (String) -> Unit, onNewChat: () -> Unit, onNewGroup: 
                     icon = { Ic(G.GROUP) }, label = { Text("Gruplar", fontSize = 10.sp, maxLines = 1) },
                 )
                 NavigationBarItem(
-                    selected = tab == 4, onClick = { tab = 4 },
+                    selected = tab == 4, onClick = { if (tab == 4) Nav.settings = null; tab = 4 },
                     icon = { Ic(G.INFO) }, label = { Text("Bilgiler", fontSize = 10.sp, maxLines = 1) },
                 )
             }
@@ -108,19 +109,34 @@ fun HomeScreen(onOpenChat: (String) -> Unit, onNewChat: () -> Unit, onNewGroup: 
         var askedRecovery by rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
         if (Repo.hasRecovery == false && !askedRecovery) RecoveryKeyDialog { askedRecovery = true }
         Column(Modifier.padding(pad).fillMaxSize()) {
+            // gelen aramanın ekrana gelmesi için eksik izin varsa hatırlat
+            val permCtx = androidx.compose.ui.platform.LocalContext.current
+            val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+            var hidePerm by remember { mutableStateOf(Store.getString("cs_banner_off") != null) }
+            val needPerm = remember(focused) { CallPerms.missing(permCtx) }
+            if (needPerm && !hidePerm && CallPrefs.on(Opt.FULL_SCREEN)) {
+                Row(
+                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable { Nav.settings = "calls"; tab = 4 }.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Aramalar ekrana gelsin diye izin gerekiyor. Açmak için dokun.", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Text("Gizle", color = BrandOrange, fontSize = 13.sp, modifier = Modifier.clickable { Store.putString("cs_banner_off", "1"); hidePerm = true }.padding(8.dp))
+                }
+            }
             val upd = Updater.url
             if (upd != null) {
-                val uri = androidx.compose.ui.platform.LocalUriHandler.current
+                val updCtx = androidx.compose.ui.platform.LocalContext.current
                 Row(
                     Modifier.fillMaxWidth().background(BrandOrange)
-                        .clickable { try { uri.openUri(upd) } catch (_: Exception) { Repo.notice = "Bağlantı açılamadı." } }
+                        .clickable { Updater.install(updCtx) }
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Ic(G.UP, 20.dp, Color.White)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "Yeni sürüm var (${Updater.latest}). İndirmek için dokun.",
+                        Updater.label(),
                         color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                     )
                 }

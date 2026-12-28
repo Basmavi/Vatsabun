@@ -15,7 +15,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Vatsabun şifreleme protokolü (ayrıntılar: PROTOCOL.md).
+ * VatsaBun şifreleme protokolü (ayrıntılar: PROTOCOL.md).
  *
  *  - Parola      : sunucuya GİTMEZ. PBKDF2-HMAC-SHA512 ile "authSecret" türetilir, sunucuya o gider.
  *  - Kimlik      : ECDH P-384 anahtar çifti; özel anahtar parolayla (PBKDF2-SHA512 -> AES-256-GCM) yedeklenir.

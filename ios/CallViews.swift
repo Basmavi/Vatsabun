@@ -80,6 +80,9 @@ private func callTime(_ start: Date?, _ now: Date) -> String {
 
 struct CallOverlay: View {
     @ObservedObject var calls: CallManager
+    @ObservedObject var prefs = CallPrefs.shared
+    @State var drag: CGFloat = 0
+    @State var dragging = ""
     @State var now = Date()
     @State var routes = false
     let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -114,7 +117,10 @@ struct CallOverlay: View {
     }
 
     var line: String {
-        if calls.phase == .active { return calls.status.isEmpty ? callTime(calls.startedAt, now) : calls.status }
+        if calls.phase == .active {
+            if !calls.status.isEmpty { return calls.status }
+            return prefs.on(.timer) ? callTime(calls.startedAt, now) : ""
+        }
         return calls.status
     }
 
@@ -128,21 +134,21 @@ struct CallOverlay: View {
 
     var full: some View {
         ZStack {
-            Color(hex: "#101418").ignoresSafeArea()
+            CallBackground().ignoresSafeArea()
             if let p = remote, let t = p.track {
                 VideoRenderView(track: t, fit: p.screen).ignoresSafeArea()
             }
             VStack(spacing: 0) {
                 Spacer().frame(height: showGrid ? 8 : 24)
-                if remote == nil && !showGrid {
+                if remote == nil && !showGrid && prefs.avatarSize > 0 {
                     Spacer().frame(height: 40)
-                    Avatar(name: calls.peerName, size: 110, group: calls.group)
+                    Avatar(name: calls.peerName, size: prefs.avatarSize, group: calls.group)
                     Spacer().frame(height: 18)
                 }
-                Text(calls.peerName).font(.system(size: 24, weight: .bold)).foregroundColor(.white)
+                Text(calls.peerName).font(.system(size: prefs.nameFont, weight: .bold)).foregroundColor(.white)
                 Text(line).font(.system(size: 15)).foregroundColor(Color.white.opacity(0.8))
                 if calls.screenOn {
-                    Text("Vatsabun ekranın paylaşılıyor")
+                    Text("VatsaBun ekranın paylaşılıyor")
                         .font(.system(size: 13, weight: .bold))
                         .foregroundColor(Color(hex: "#FF8A00"))
                         .padding(.top, 6)
@@ -170,11 +176,12 @@ struct CallOverlay: View {
                                 .clipShape(Circle())
                         }
                         Spacer()
-                        if !calls.group, let mine = calls.localTrack, calls.camOn, !calls.screenOn {
-                            VideoRenderView(track: mine, mirror: calls.frontCamera)
-                                .frame(width: 96, height: 136)
-                                .background(Color.black)
-                                .cornerRadius(12)
+                        if !calls.group, !prefs.on(.selfSide) { selfView }
+                    }
+                    if !calls.group, prefs.on(.selfSide) {
+                        HStack {
+                            selfView
+                            Spacer()
                         }
                     }
                     Spacer()
@@ -201,6 +208,15 @@ struct CallOverlay: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder var selfView: some View {
+        if let mine = calls.localTrack, calls.camOn, !calls.screenOn {
+            VideoRenderView(track: mine, mirror: calls.frontCamera)
+                .frame(width: prefs.on(.selfSize) ? 136 : 96, height: prefs.on(.selfSize) ? 192 : 136)
+                .background(Color.black)
+                .cornerRadius(12)
         }
     }
 
@@ -255,9 +271,15 @@ struct CallOverlay: View {
         if calls.phase == .incoming {
             HStack {
                 Spacer()
-                round(.phoneOff, "Reddet", bg: Color(hex: "#D93025")) { calls.reject() }
-                Spacer()
-                round(calls.video ? .video : .phone, "Kabul et", bg: Color(hex: "#1FA855")) { calls.accept() }
+                if prefs.on(.answer) {
+                    swipeUp("reject", .phoneOff, "Reddet", Color(hex: "#D93025")) { calls.reject() }
+                    Spacer()
+                    swipeUp("accept", calls.video ? .video : .phone, "Kabul et", Color(hex: "#1FA855")) { calls.accept() }
+                } else {
+                    round(.phoneOff, "Reddet", bg: Color(hex: "#D93025")) { calls.reject() }
+                    Spacer()
+                    round(calls.video ? .video : .phone, "Kabul et", bg: Color(hex: "#1FA855")) { calls.accept() }
+                }
                 Spacer()
             }
             .padding(.bottom, 24)
@@ -290,15 +312,41 @@ struct CallOverlay: View {
         }
     }
 
+    func circle(_ ic: G, _ fg: Color, _ bg: Color) -> some View {
+        let size = prefs.buttonSize
+        return Ic(ic, size * 0.46, fg)
+            .frame(width: size, height: size)
+            .background(bg)
+            .cornerRadius(prefs.on(.btnShape) ? 16 : size / 2)
+    }
+
     func round(_ ic: G, _ label: String, on: Bool = false, bg: Color = Color.white.opacity(0.2), _ action: @escaping () -> Void) -> some View {
         VStack(spacing: 4) {
             Button(action: action) {
-                Ic(ic, 26, on ? .black : .white)
-                    .frame(width: 56, height: 56)
-                    .background(on ? Color.white : bg)
-                    .clipShape(Circle())
+                circle(ic, on ? .black : .white, on ? Color.white : bg)
             }
-            Text(label).font(.system(size: 11)).foregroundColor(.white)
+            if prefs.on(.labels) { Text(label).font(.system(size: 11)).foregroundColor(.white) }
         }
+    }
+
+    /// "Yukari kaydir" ile cevaplama/reddetme.
+    func swipeUp(_ id: String, _ ic: G, _ label: String, _ bg: Color, _ action: @escaping () -> Void) -> some View {
+        VStack(spacing: 6) {
+            Text("Yukarı kaydır").font(.system(size: 11)).foregroundColor(Color.white.opacity(0.6))
+            circle(ic, .white, bg)
+            if prefs.on(.labels) { Text(label).font(.system(size: 11)).foregroundColor(.white) }
+        }
+        .offset(x: 0, y: dragging == id ? drag : 0)
+        .gesture(
+            DragGesture()
+                .onChanged { v in
+                    dragging = id
+                    drag = min(0, max(-120, v.translation.height))
+                }
+                .onEnded { v in
+                    drag = 0
+                    if v.translation.height <= -90 { action() }
+                }
+        )
     }
 }

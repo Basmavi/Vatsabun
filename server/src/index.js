@@ -1,5 +1,5 @@
 'use strict';
-// Vatsabun sunucusu.
+// VatsaBun sunucusu.
 // Sunucu yalnızca ŞİFRELİ veri görür: mesajlar ve dosyalar istemcide AES-256-GCM ile şifrelenir,
 // sohbet anahtarı her üyeye ECDH (P-384) + HKDF-SHA512 ile sarılarak verilir. Sunucu anahtarları çözemez.
 
@@ -110,7 +110,7 @@ async function issueCode(email, phone) {
   );
   await sendCode(email, code);
   if (phone && sms.configured()) {
-    try { await sms.sendSms(phone, `Vatsabun dogrulama kodun: ${code}`); } catch (e) { console.error('[sms]', e.message); }
+    try { await sms.sendSms(phone, `VatsaBun dogrulama kodun: ${code}`); } catch (e) { console.error('[sms]', e.message); }
   }
 }
 
@@ -133,7 +133,7 @@ app.disable('x-powered-by');
 app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Cache-Control', 'no-store'); next(); });
 app.use(express.json({ limit: '256kb' }));
 
-app.get('/', (req, res) => res.json({ app: 'Vatsabun', status: 'ok' }));
+app.get('/', (req, res) => res.json({ app: 'VatsaBun', status: 'ok' }));
 // Arama için ICE sunucuları. Ücretsiz STUN varsayılır; operatör ağlarında bağlanmak için TURN (TURN_URLS, TURN_USER, TURN_PASS) önerilir.
 app.get('/api/calls/ice', requireAuth, (req, res) => {
   const servers = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
@@ -961,7 +961,7 @@ async function start({ port = process.env.PORT || 3000 } = {}) {
 module.exports = { start, app };
 
 if (require.main === module) {
-  start().then((s) => console.log(`Vatsabun sunucusu ${s.port} portunda çalışıyor (veritabanı: ${db.kind})`)).catch((e) => {
+  start().then((s) => console.log(`VatsaBun sunucusu ${s.port} portunda çalışıyor (veritabanı: ${db.kind})`)).catch((e) => {
     console.error('Başlatılamadı:', e);
     process.exit(1);
   });
