@@ -13,29 +13,29 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import org.webrtc.AudioSource
-import org.webrtc.AudioTrack
-import org.webrtc.Camera2Enumerator
-import org.webrtc.CameraVideoCapturer
-import org.webrtc.DefaultVideoDecoderFactory
-import org.webrtc.DefaultVideoEncoderFactory
-import org.webrtc.EglBase
-import org.webrtc.IceCandidate
-import org.webrtc.MediaConstraints
-import org.webrtc.MediaStreamTrack
-import org.webrtc.PeerConnection
-import org.webrtc.PeerConnectionFactory
-import org.webrtc.RtpReceiver
-import org.webrtc.RtpSender
-import org.webrtc.RtpTransceiver
-import org.webrtc.ScreenCapturerAndroid
-import org.webrtc.SdpObserver
-import org.webrtc.SessionDescription
-import org.webrtc.SurfaceTextureHelper
-import org.webrtc.VideoCapturer
-import org.webrtc.VideoSource
-import org.webrtc.VideoTrack
-import org.webrtc.audio.JavaAudioDeviceModule
+import livekit.org.webrtc.AudioSource
+import livekit.org.webrtc.AudioTrack
+import livekit.org.webrtc.Camera2Enumerator
+import livekit.org.webrtc.CameraVideoCapturer
+import livekit.org.webrtc.DefaultVideoDecoderFactory
+import livekit.org.webrtc.DefaultVideoEncoderFactory
+import livekit.org.webrtc.EglBase
+import livekit.org.webrtc.IceCandidate
+import livekit.org.webrtc.MediaConstraints
+import livekit.org.webrtc.MediaStreamTrack
+import livekit.org.webrtc.PeerConnection
+import livekit.org.webrtc.PeerConnectionFactory
+import livekit.org.webrtc.RtpReceiver
+import livekit.org.webrtc.RtpSender
+import livekit.org.webrtc.RtpTransceiver
+import livekit.org.webrtc.ScreenCapturerAndroid
+import livekit.org.webrtc.SdpObserver
+import livekit.org.webrtc.SessionDescription
+import livekit.org.webrtc.SurfaceTextureHelper
+import livekit.org.webrtc.VideoCapturer
+import livekit.org.webrtc.VideoSource
+import livekit.org.webrtc.VideoTrack
+import livekit.org.webrtc.audio.JavaAudioDeviceModule
 import java.util.UUID
 
 enum class CallPhase { IDLE, OUTGOING, INCOMING, CONNECTING, ACTIVE, ENDED }
@@ -479,11 +479,11 @@ object CallManager {
             override fun onIceConnectionReceivingChange(b: Boolean) {}
             override fun onIceGatheringChange(s: PeerConnection.IceGatheringState) {}
             override fun onIceCandidatesRemoved(c: Array<out IceCandidate>) {}
-            override fun onAddStream(s: org.webrtc.MediaStream) {}
-            override fun onRemoveStream(s: org.webrtc.MediaStream) {}
-            override fun onDataChannel(d: org.webrtc.DataChannel) {}
+            override fun onAddStream(s: livekit.org.webrtc.MediaStream) {}
+            override fun onRemoveStream(s: livekit.org.webrtc.MediaStream) {}
+            override fun onDataChannel(d: livekit.org.webrtc.DataChannel) {}
             override fun onRenegotiationNeeded() {}
-            override fun onAddTrack(r: RtpReceiver, s: Array<out org.webrtc.MediaStream>) {}
+            override fun onAddTrack(r: RtpReceiver, s: Array<out livekit.org.webrtc.MediaStream>) {}
         }) ?: throw IllegalStateException("pc")
         me.pc = p
         p.addTrack(audioTrack, listOf("vs"))

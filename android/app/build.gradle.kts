@@ -91,7 +91,8 @@ dependencies {
         implementation("androidx.camera:$m:1.3.4")  // yuvarlak video mesajı
     }
     implementation("com.google.zxing:core:3.5.3")                    // QR üretme
-    implementation("io.getstream:stream-webrtc-android:1.3.8")  // sesli/görüntülü arama (WebRTC)
+    // GeckoView kendi içinde org.webrtc taşıyor; çakışmasın diye paket adı livekit.org.webrtc olan sürüm
+    implementation("io.github.webrtc-sdk:android-prefixed:144.7559.15")  // sesli/görüntülü arama (WebRTC)
     implementation("io.coil-kt:coil-compose:2.7.0")  // görsel/GIF gösterimi
     implementation("io.coil-kt:coil-gif:2.7.0")
     implementation("com.github.luben:zstd-jni:1.5.6-4@aar")  // G5B zstd katmanı

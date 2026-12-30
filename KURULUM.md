@@ -232,3 +232,7 @@ Oturum anahtarları Anahtarlık'ta saklanır; Anahtarlık çalışmazsa uygulama
 - İsim verme: kişi bilgisinde "İsim ver"; grupta üyenin üstüne dokun. İsimler yalnız o telefonda durur; uygulama silinirse gider.
 - Yanıtlarda karşıya her zaman hesap adı gider, senin verdiğin isim gitmez.
 - Android'de indirilenler "İndirilenler/VatsaBun" klasörüne, iOS'ta fotoğraf ve video galeriye, diğerleri seçtiğin klasöre kaydedilir.
+
+### Derleme düzeltmesi: `checkDebugDuplicateClasses`
+
+Firefox motoru (GeckoView) kendi WebRTC sınıflarını da taşıdığı için aramalardaki WebRTC kütüphanesiyle çakışıyordu. Aramalar artık paket adı `livekit.org.webrtc` olan sürümü kullanıyor. `vatsabun.yml` değişmedi. Güncellemeden sonra sesli, görüntülü ve ekran paylaşımlı aramayı bir kez deneyin.
