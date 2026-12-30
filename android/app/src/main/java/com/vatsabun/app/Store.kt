@@ -49,6 +49,9 @@ object Store {
         get() = prefs.getBoolean("background", true)
         set(v) { prefs.edit().putBoolean("background", v).apply() }
 
+    fun text(key: String): String = prefs.getString(key, "") ?: ""
+    fun setText(key: String, v: String) { prefs.edit().putString(key, v).apply() }
+
     fun saveSecret(json: String) {
         try {
             prefs.edit().putString("secret", seal(json.toByteArray(Charsets.UTF_8))).apply()

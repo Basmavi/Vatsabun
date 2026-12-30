@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Android uygulamasindaki tek renkli kontur ikonlarinin aynisi (24x24 cizim alani).
-enum G { case close, check, check2, clock, pin, lock, edit, reply, trash, clip, mic, image, video, music, doc, copy, block, play, pause, warn, chat, group, info, up, rec, phone, phoneOff, camera, cameraOff, speaker, ear, bluetooth, headset, screen, micOff, flip, status, community, plus, poll, star, starOn, qr, loc }
+enum G { case close, check, check2, clock, pin, lock, edit, reply, trash, clip, mic, image, video, music, doc, copy, block, play, pause, warn, chat, group, info, up, rec, phone, phoneOff, camera, cameraOff, speaker, ear, bluetooth, headset, screen, micOff, flip, status, community, plus, poll, star, starOn, qr, loc, download }
 
 struct Ic: View {
     let ic: G
@@ -128,6 +128,10 @@ private func iconPaths(_ ic: G, _ u: CGFloat) -> (stroke: Path, fill: Path) {
         s.addEllipse(in: R(3, 3, 18, 18))
         f.addEllipse(in: R(11.4, 7.2, 1.2, 1.2))
         s.move(to: P(12, 11)); s.addLine(to: P(12, 17))
+    case .download:
+        s.move(to: P(12, 4)); s.addLine(to: P(12, 15))
+        s.move(to: P(6.5, 10)); for p in [P(12, 15.5), P(17.5, 10)] { s.addLine(to: p) }
+        s.move(to: P(5, 20)); s.addLine(to: P(19, 20))
     case .up:
         s.move(to: P(12, 19)); s.addLine(to: P(12, 5))
         s.move(to: P(6, 11)); for p in [P(12, 5), P(18, 11)] { s.addLine(to: p) }

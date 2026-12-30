@@ -831,3 +831,18 @@ test('tek seferlik fotoğraf ve zamanlanmış mesaj', async () => {
   await api('DELETE', `/api/chats/${chatId}/scheduled/${later.json.id}`, { token: a.token });
   assert.equal((await api('GET', `/api/chats/${chatId}/scheduled`, { token: a.token })).json.scheduled.length, 0);
 });
+
+test('rehber eşleştirme: e-posta ve telefon son 10 haneyle bulunur, kendisi dönmez', async () => {
+  const sha256 = (s) => require('node:crypto').createHash('sha256').update(s).digest('hex');
+  const me = await signup('rehber1@ornek.com', 'parola-rehber-1', 'Ben', '+905551110001');
+  const other = await signup('rehber2@ornek.com', 'parola-rehber-2', 'Profil Adi', '+90 555 111 00 02');
+  const mail = sha256('e:rehber2@ornek.com');
+  const tel = sha256('p:5551110002');
+  const own = sha256('e:rehber1@ornek.com');
+  const r = await api('POST', '/api/contacts/match', { token: me.token, body: { hashes: [mail, tel, own, sha256('p:5550000000'), 'bozuk'] } });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.matches.map((m) => m.hash).sort(), [mail, tel].sort());
+  assert.ok(r.json.matches.every((m) => m.userId === other.user.id && Object.keys(m).length === 2));
+  assert.equal((await api('POST', '/api/contacts/match', { body: { hashes: [] } })).status, 401);
+  assert.equal((await api('POST', '/api/contacts/match', { token: me.token, body: { hashes: 'x' } })).status, 400);
+});

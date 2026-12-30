@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
 private class SettingsPage(val key: String, val icon: G, val title: String, val sub: String)
 
 private val settingsPages = listOf(
-    SettingsPage("profile", G.EDIT, "Profil ve gizlilik", "Fotoğraf, kim görebilir, iki aşamalı giriş"),
+    SettingsPage("profile", G.EDIT, "Profil ve gizlilik", "Rehber, fotoğraf, kim görebilir, iki aşamalı giriş"),
     SettingsPage("security", G.LOCK, "Hesap ve güvenlik", "E-posta, şifreleme, kurtarma anahtarı, çıkış"),
     SettingsPage("look", G.IMAGE, "Görünüm", "Tema ve renkler"),
     SettingsPage("calls", G.PHONE, "Aramalar ve arama ekranı", "Tam ekran arama, görünüm, zil, titreşim"),
@@ -122,7 +122,7 @@ fun InfoTab() {
             key(page) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     when (page) {
-                        "profile" -> ProfileExtras()
+                        "profile" -> { ContactsSection(); ProfileExtras() }
                         "security" -> {
                             InfoRow("E-posta", me.email)
                             InfoRow("Telefon (isteğe bağlı)", me.phone ?: "Eklenmedi")

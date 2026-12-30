@@ -236,6 +236,7 @@ fun ChatDetailsScreen(chatId: String, onBack: () -> Unit, onLeft: () -> Unit) {
     val scope = rememberCoroutineScope()
     val amAdmin = chat.members.find { it.id == me.id }?.role == "admin"
     var adding by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf<Member?>(null) }
     var renaming by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -258,6 +259,10 @@ fun ChatDetailsScreen(chatId: String, onBack: () -> Unit, onLeft: () -> Unit) {
                 if (!chat.isGroup) {
                     val o = Repo.otherMember(chat)
                     if (o != null && o.about.isNotEmpty()) Text(o.about, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (o != null) {
+                        if (o.name != o.profileName) Text("Profil adı: ${o.profileName}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = { naming = o }) { Text("İsim ver") }
+                    }
                 }
                 if (chat.isGroup && amAdmin) {
                     TextButton(onClick = { renaming = true }) { Text("Grup adını değiştir") }
@@ -296,8 +301,13 @@ fun ChatDetailsScreen(chatId: String, onBack: () -> Unit, onLeft: () -> Unit) {
                         Text("Üye ekle", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                     }
                 }
+                Text(
+                    "Bir üyeye yalnız senin göreceğin isim vermek için üstüne dokun.",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                )
                 for (m in chat.members) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clickable(enabled = m.id != me.id) { naming = m }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Avatar(m.name, 40.dp, photo = Extra.userPhoto(m.id, m.avatarV))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
@@ -329,6 +339,7 @@ fun ChatDetailsScreen(chatId: String, onBack: () -> Unit, onLeft: () -> Unit) {
         }
     }
 
+    naming?.let { AliasDialog(it.id, it.profileName) { naming = null } }
     if (adding) {
         AlertDialog(
             onDismissRequest = { adding = false },

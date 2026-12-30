@@ -385,6 +385,28 @@ app.get('/api/users/search', requireAuth, rateLimit('search', 60, 10 * 60 * 1000
   res.json({ users: rows.map((u) => publicUser(extras.canView(req.uid, { id: u.id, visibility: u.visibility }, peers.has(u.id), allow) ? u : hidden(u))) });
 }));
 
+// Rehber eşleştirme: istemci, rehberindeki e-posta ve telefonların özetini yollar; yalnız eşleşen
+// kullanıcıların kimliği döner. Gönderilen özetler saklanmaz. (Telefon özetleri güçlü bir gizlilik sağlamaz.)
+const contactHash = (kind, value) => crypto.createHash('sha256').update(`${kind}:${value}`).digest('hex');
+const phoneTail = (p) => String(p || '').replace(/[^0-9]/g, '').slice(-10);
+
+app.post('/api/contacts/match', requireAuth, rateLimit('contacts', 12, 60 * 60 * 1000), ah(async (req, res) => {
+  const list = (req.body || {}).hashes;
+  if (!Array.isArray(list) || list.length > 3000) return res.status(400).json({ error: 'invalid_hashes' });
+  const wanted = new Set(list.filter((h) => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h)));
+  const matches = [];
+  if (wanted.size) {
+    const rows = (await db.query('SELECT id, email, phone FROM users WHERE verified AND id<>$1', [req.uid])).rows;
+    for (const u of rows) {
+      const tail = phoneTail(u.phone);
+      for (const h of [contactHash('e', String(u.email).toLowerCase()), tail ? contactHash('p', tail) : '']) {
+        if (wanted.has(h)) matches.push({ hash: h, userId: u.id });
+      }
+    }
+  }
+  res.json({ matches });
+}));
+
 // ----- sohbetler -----
 app.get('/api/chats', requireAuth, ah(async (req, res) => {
   const uid = req.uid;

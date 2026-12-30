@@ -41,7 +41,8 @@ struct Person: Identifiable, Hashable {
 
 struct Member: Identifiable {
     let id: String
-    let name: String
+    var name: String // bu telefonda gorunen ad (rehber ya da verilen isim)
+    let profileName: String
     let about: String
     let publicKey: String
     let role: String
@@ -52,7 +53,8 @@ struct Member: Identifiable {
 
     init(_ j: JSON) {
         id = j.str("id")
-        name = j.str("name")
+        profileName = j.str("name")
+        name = Names.show(j.str("id"), j.str("name"))
         about = j.str("about")
         publicKey = j.str("publicKey")
         role = j.str("role")

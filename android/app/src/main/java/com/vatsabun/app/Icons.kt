@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 enum class G {
     CLOSE, CHECK, CHECK2, CLOCK, PIN, LOCK, EDIT, REPLY, TRASH, CLIP, MIC, IMAGE, VIDEO, MUSIC, DOC,
     COPY, BLOCK, PLAY, PAUSE, WARN, CHAT, GROUP, INFO, UP, REC, PHONE, PHONE_OFF, CAMERA, CAMERA_OFF,
-    SPEAKER, EAR, BLUETOOTH, HEADSET, SCREEN, MIC_OFF, FLIP, STATUS, COMMUNITY, PLUS, POLL, STAR, STAR_ON, QR, LOC,
+    SPEAKER, EAR, BLUETOOTH, HEADSET, SCREEN, MIC_OFF, FLIP, STATUS, COMMUNITY, PLUS, POLL, STAR, STAR_ON, QR, LOC, DOWNLOAD,
 }
 
 @Composable
@@ -113,6 +113,7 @@ private fun DrawScope.drawIc(ic: G, c: Color) {
             path { k -> moveTo(17f * k, 14f * k); cubicTo(21f * k, 14f * k, 22f * k, 17f * k, 22f * k, 19f * k) }
         }
         G.INFO -> { circle(12f, 12f, 9f); circle(12f, 7.8f, 0.6f, fill = true); line(12f, 11f, 12f, 17f) }
+        G.DOWNLOAD -> { line(12f, 4f, 12f, 15f); poly(6.5f, 10f, 12f, 15.5f, 17.5f, 10f); line(5f, 20f, 19f, 20f) }
         G.UP -> { line(12f, 19f, 12f, 5f); poly(6f, 11f, 12f, 5f, 18f, 11f) }
         G.REC -> circle(12f, 12f, 6f, fill = true)
         G.STATUS -> { circle(12f, 12f, 9f); circle(12f, 12f, 4.5f, fill = true) }

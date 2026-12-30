@@ -156,6 +156,7 @@ struct MessageDialog: View {
     let edit: () -> Void
     let forward: () -> Void
     let delete: () -> Void
+    let download: (FileInfo) -> Void
     let close: () -> Void
 
     var mine: Bool { msg.senderId == store.me?.id }
@@ -181,6 +182,9 @@ struct MessageDialog: View {
                 .padding(.bottom, 8)
                 DialogItem(icon: .reply, label: "Yanıtla", action: reply)
                 if !msg.once {
+                    if let f = msg.file, !f.id.isEmpty, !msg.isDeleted {
+                        DialogItem(icon: .download, label: "İndir") { download(f) }
+                    }
                     DialogItem(icon: .copy, label: "Kopyala") { UIPasteboard.general.string = copyText; close() }
                     if mine && msg.isPlainText { DialogItem(icon: .edit, label: "Düzenle", action: edit) }
                     DialogItem(icon: store.isStarred(msg) ? .starOn : .star, label: store.isStarred(msg) ? "Yıldızı kaldır" : "Yıldızla") {

@@ -98,6 +98,7 @@ object Repo {
     fun init(application: Application) {
         app = application
         Store.init(app)
+        Names.load()
         Api.baseUrl = Store.serverUrl
         themeMode = Store.theme
         backgroundOn = Store.background
@@ -140,6 +141,7 @@ object Repo {
             connectWs()
             applyBackground()
             Extra.refreshAll()
+            Names.autoSync(app)
         }
     }
 
@@ -470,12 +472,13 @@ object Repo {
         val members = ArrayList<Member>()
         for (i in 0 until arr.length()) {
             val m = arr.getJSONObject(i)
+            val profile = m.optString("name", "?")
             members.add(
                 Member(
-                    m.getString("id"), m.optString("name", "?"), m.optString("about", ""),
+                    m.getString("id"), if (m.getString("id") == me?.id) profile else Names.show(m.getString("id"), profile), m.optString("about", ""),
                     m.getString("publicKey"), m.optString("role", "member"),
                     m.optInt("lastReadId", 0), m.optBoolean("online", false), m.optDouble("avatarV", 0.0).toLong(),
-                    m.optBoolean("official", false),
+                    m.optBoolean("official", false), profile,
                 )
             )
         }
@@ -546,6 +549,14 @@ object Repo {
         if (c.isGroup) return c.name ?: "Grup"
         val other = c.members.find { it.id != me?.id }
         return other?.name ?: "Silinmiş kullanıcı"
+    }
+
+    /** Rehber ya da verilen isim değişince listeyi yeniden adlandırır. */
+    fun applyNames() {
+        val mine = me?.id
+        chats = chats.map { c ->
+            c.copy(members = c.members.map { m -> if (m.id == mine) m else m.copy(name = Names.show(m.id, m.profileName)) })
+        }
     }
 
     fun otherMember(c: Chat): Member? = c.members.find { it.id != me?.id }
@@ -668,7 +679,8 @@ object Repo {
     /** Yanıt kısa özeti: metin ya da dosya etiketi. */
     fun replyRefFor(c: Chat, m: Msg): ReplyRef {
         val body = m.file?.let { fileLabel(it) } ?: (m.text ?: "")
-        return ReplyRef(m.id, senderName(c, m.senderId), body.take(120))
+        // bu özet karşı tarafa gider: telefonuma özel isim değil, hesap adı yazılır
+        return ReplyRef(m.id, c.members.find { it.id == m.senderId }?.profileName ?: "Eski üye", body.take(120))
     }
 
     private fun textBody(t: String, re: ReplyRef?): JSONObject {
@@ -1111,7 +1123,7 @@ object Repo {
         val out = ArrayList<UserLite>()
         for (i in 0 until arr.length()) {
             val u = arr.getJSONObject(i)
-            out.add(UserLite(u.getString("id"), u.optString("name", "?"), u.optString("about", ""), u.getString("publicKey"), u.optDouble("avatarV", 0.0).toLong()))
+            out.add(UserLite(u.getString("id"), Names.show(u.getString("id"), u.optString("name", "?")), u.optString("about", ""), u.getString("publicKey"), u.optDouble("avatarV", 0.0).toLong()))
         }
         return out
     }

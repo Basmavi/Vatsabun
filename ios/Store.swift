@@ -296,6 +296,7 @@ final class Store: ObservableObject {
             let r = try await Net.call("GET", "/api/chats")
             chats = r.list("chats").map { Chat($0) }
             chatsLoaded = true
+            Task { await syncNamesIfNeeded() }
             for c in chats { _ = chatKey(c) }
         } catch let f as Failure where f.status == 401 {
             logout("Oturum süresi doldu, tekrar giriş yap.")
@@ -359,7 +360,7 @@ final class Store: ObservableObject {
     }
 
     private func person(_ u: JSON) -> Person {
-        Person(id: u.str("id"), name: u.str("name"), about: u.str("about"), publicKey: u.str("publicKey"), avatarV: u.int("avatarV"))
+        Person(id: u.str("id"), name: Names.show(u.str("id"), u.str("name")), about: u.str("about"), publicKey: u.str("publicKey"), avatarV: u.int("avatarV"))
     }
 
     func openDirect(_ u: Person) async throws -> String {
@@ -634,7 +635,7 @@ final class Store: ObservableObject {
     }
 
     func replyRef(_ m: Msg) -> ReplyRef {
-        ReplyRef(id: m.num, who: senderName(m.chatId, m.senderId), text: String(m.text.prefix(120)))
+        ReplyRef(id: m.num, who: m.senderId == me?.id ? (me?.name ?? "Sen") : (chat(m.chatId)?.members.first { $0.id == m.senderId }?.profileName ?? "Eski üye"), text: String(m.text.prefix(120)))
     }
 
     func retry(_ m: Msg) {

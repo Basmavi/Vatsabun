@@ -22,7 +22,7 @@ struct SettingsPage: Identifiable {
 }
 
 private let settingsPages = [
-    SettingsPage(id: "profile", icon: .edit, title: "Profil ve gizlilik", sub: "Fotoğraf, kim görebilir"),
+    SettingsPage(id: "profile", icon: .edit, title: "Profil ve gizlilik", sub: "Rehber, fotoğraf, kim görebilir"),
     SettingsPage(id: "security", icon: .lock, title: "Hesap ve güvenlik", sub: "E-posta, kurtarma anahtarı, iki adımlı giriş, çıkış"),
     SettingsPage(id: "look", icon: .image, title: "Görünüm", sub: "Tema ve renkler"),
     SettingsPage(id: "calls", icon: .phone, title: "Aramalar ve arama ekranı", sub: "Görünüm, zil, titreşim"),
@@ -129,6 +129,7 @@ struct SettingsView: View {
     @ViewBuilder func pageContent(_ p: String) -> some View {
         switch p {
         case "profile":
+            ContactsSection()
             photoSection
             privacySection
         case "security":

@@ -6,7 +6,7 @@ import AVKit
 
 struct BubbleActions {
     var menu: (Msg) -> Void
-    var image: (UIImage) -> Void
+    var image: (UIImage, FileInfo) -> Void
     var once: (UIImage) -> Void
     var video: (URL) -> Void
     var share: (URL) -> Void
@@ -486,7 +486,7 @@ struct ImageContent: View {
                 .scaledToFit()
                 .frame(maxWidth: side, maxHeight: side + 60)
                 .cornerRadius(8)
-                .onTapGesture { actions.image(img) }
+                .onTapGesture { actions.image(img, file) }
         }
     }
 

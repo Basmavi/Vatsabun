@@ -26,6 +26,8 @@ data class Member(
     val online: Boolean,
     val avatarV: Long = 0,
     val official: Boolean = false,
+    /** Hesaptaki ad. [name] bu telefonda görünen addır (rehber ya da verilen isim). */
+    val profileName: String = name,
 )
 
 /** Sunucudan gelen şifreli mesaj. */

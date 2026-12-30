@@ -9,8 +9,6 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.widget.MediaController
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -98,16 +96,7 @@ fun ViewerScreen() {
         val k = FileKinds.of(item.name, item.mime)
         if (k == FileKind.OTHER && FileKinds.looksLikeText(item.file)) FileKind.TEXT else k
     }
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
-        if (uri != null) scope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    ctx.contentResolver.openOutputStream(uri)!!.use { out -> item.file.inputStream().use { it.copyTo(out) } }
-                }
-                Repo.notice = "Kaydedildi."
-            } catch (e: Exception) { Repo.notice = "Kaydedilemedi." }
-        }
-    }
+    val download = rememberDownloader()
 
     BackHandler { Viewer.back() }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -118,7 +107,7 @@ fun ViewerScreen() {
                 if (kind == FileKind.HTML && Gecko.supported) {
                     TextButton(onClick = { full = !full }) { Text(if (full) "Güvenli mod" else "Tam mod") }
                 }
-                TextButton(onClick = { save.launch(item.name) }) { Text("Kaydet") }
+                TextButton(onClick = { download(item.file, item.name, item.mime) }) { Text("İndir") }
                 TextButton(onClick = { openOutside(ctx, item) }) { Text("Dışarı") }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)

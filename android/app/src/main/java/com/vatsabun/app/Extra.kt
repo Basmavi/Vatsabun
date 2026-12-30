@@ -152,7 +152,9 @@ object Extra {
                     )
                 )
             }
-            return StatusGroup(o.getString("userId"), o.optString("name", "?"), items)
+            val uid = o.getString("userId")
+            val shown = o.optString("name", "?").let { if (uid == Repo.me?.id) it else Names.show(uid, it) }
+            return StatusGroup(uid, shown, items)
         }
         statusMine = group(j.optJSONObject("mine"))
         val oth = j.optJSONArray("others") ?: JSONArray()

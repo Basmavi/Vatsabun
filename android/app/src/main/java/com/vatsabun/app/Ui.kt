@@ -210,6 +210,24 @@ fun fmtListTime(ms: Long): String {
     return if (yesterday) "Dün" else dmy.format(Date(ms))
 }
 
+private val longDay = SimpleDateFormat("d MMMM yyyy", Locale("tr"))
+
+fun sameDay(a: Long, b: Long): Boolean {
+    val x = Calendar.getInstance().apply { timeInMillis = a }
+    val y = Calendar.getInstance().apply { timeInMillis = b }
+    return x.get(Calendar.YEAR) == y.get(Calendar.YEAR) && x.get(Calendar.DAY_OF_YEAR) == y.get(Calendar.DAY_OF_YEAR)
+}
+
+fun fmtDay(ms: Long): String {
+    val now = System.currentTimeMillis()
+    val yesterday = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }.timeInMillis
+    return when {
+        sameDay(ms, now) -> "Bugün"
+        sameDay(ms, yesterday) -> "Dün"
+        else -> longDay.format(Date(ms))
+    }
+}
+
 fun fmtSize(b: Long): String = when {
     b < 1024 -> "$b B"
     b < 1024 * 1024 -> String.format(Locale("tr"), "%.1f KB", b / 1024.0)

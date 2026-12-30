@@ -12,7 +12,7 @@
     <key>CFBundleURLName</key><string>com.vatsabun.app</string>
     <key>CFBundleURLSchemes</key><array><string>vatsabun</string></array>
   </dict></array>
-  <key>CFBundleShortVersionString</key><string>2.8</string>
+  <key>CFBundleShortVersionString</key><string>2.9</string>
   <key>CFBundleVersion</key><string>10</string>
   <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
   <key>MinimumOSVersion</key><string>15.0</string>
@@ -54,7 +54,9 @@
   <key>NSCameraUsageDescription</key><string>Fotoğraf, video ve QR kod için kamera gerekir.</string>
   <key>NSMicrophoneUsageDescription</key><string>Sesli ve görüntülü mesaj için mikrofon gerekir.</string>
   <key>NSPhotoLibraryUsageDescription</key><string>Fotoğraf ve video göndermek için galeri gerekir.</string>
-  <key>NSPhotoLibraryAddUsageDescription</key><string>Gelen fotoğrafı galeriye kaydetmek için izin gerekir.</string>
+  <key>NSContactsUsageDescription</key>
+	<string>Rehberindeki kişiler VatsaBun'da rehberdeki adıyla görünsün diye kullanılır.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key><string>Gelen fotoğrafı galeriye kaydetmek için izin gerekir.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>Konumunu paylaşmak istediğinde kullanılır.</string>
 </dict>
 </plist>

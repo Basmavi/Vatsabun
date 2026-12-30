@@ -4,7 +4,7 @@ import UIKit
 // Android DetailsUi.kt ChatDetailsScreen karsiligi.
 
 private enum DetailDialog {
-    case add, rename, leave, pin
+    case add, rename, leave, pin, alias
 }
 
 struct ChatInfoView: View {
@@ -12,6 +12,7 @@ struct ChatInfoView: View {
     let chatId: String
     @State private var dialog: DetailDialog? = nil
     @State var newName = ""
+    @State var aliasFor: Member? = nil
     @State var pickPhoto = false
     @State var error = ""
 
@@ -52,6 +53,12 @@ struct ChatInfoView: View {
                 Text("\(c.members.count) üye").foregroundColor(Theme.muted)
             } else if let about = store.other(c)?.about, !about.isEmpty {
                 Text(about).foregroundColor(Theme.muted)
+            }
+            if !c.isGroup, let o = store.other(c) {
+                if o.name != o.profileName {
+                    Text("Profil adı: \(o.profileName)").font(.system(size: 13)).foregroundColor(Theme.muted)
+                }
+                MTextButton(title: "İsim ver") { askAlias(o) }
             }
             if c.isGroup && store.isAdmin(c) {
                 MTextButton(title: "Grup adını değiştir") {
@@ -142,6 +149,7 @@ struct ChatInfoView: View {
                 .contentShape(Rectangle())
             }
         }
+        note("Bir üyeye yalnız senin göreceğin isim vermek için üstüne dokun.")
         ForEach(c.members) { m in
             HStack(spacing: 12) {
                 Avatar(name: m.name, path: Avatar.user(m.id, m.avatarV), size: 40)
@@ -163,12 +171,32 @@ struct ChatInfoView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
+            .contentShape(Rectangle())
+            .onTapGesture { if m.id != store.me?.id { askAlias(m) } }
         }
+    }
+
+    func askAlias(_ m: Member) {
+        aliasFor = m
+        newName = Names.aliasOf(m.id)
+        dialog = .alias
     }
 
     @ViewBuilder var dialogView: some View {
         if let d = dialog, let c = store.chat(chatId) {
             switch d {
+            case .alias:
+                AppDialog(title: "İsim ver", dismissTitle: "Vazgeç", onDismiss: close, confirmTitle: "Kaydet", onConfirm: {
+                    if let m = aliasFor {
+                        Names.setAlias(m.id, newName)
+                        store.applyNames()
+                    }
+                    close()
+                }) {
+                    Text("Profil adı: \(aliasFor?.profileName ?? ""). Verdiğin ismi yalnız sen görürsün; boş bırakırsan kaldırılır.")
+                        .font(.system(size: 13))
+                    MField(label: "İsim", text: $newName)
+                }
             case .add:
                 AppDialog(title: "Üye ekle", onDismiss: close, confirmTitle: "Kapat", onConfirm: close, scrollHeight: 360) {
                     UserSearch(actionLabel: "Ekle", exclude: Set(c.members.map { $0.id })) { u in

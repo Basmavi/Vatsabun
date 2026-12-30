@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 /// Sistem secicileri (tam sayfa).
 enum ChatSheet: Identifiable {
     case photo, video, once, sticker, music, document, note
-    case image(UIImage)
+    case image(UIImage, FileInfo)
+    case export(URL)
     case onceImage(UIImage)
     case videoPlay(URL)
     case share(URL)
@@ -20,6 +21,7 @@ enum ChatSheet: Identifiable {
         case .document: return "document"
         case .note: return "note"
         case .image: return "image"
+        case .export: return "export"
         case .onceImage: return "onceImage"
         case .videoPlay: return "videoPlay"
         case .share: return "share"
@@ -200,12 +202,23 @@ struct ChatView: View {
     var actions: BubbleActions {
         BubbleActions(
             menu: { dialog = .message($0) },
-            image: { sheet = .image($0) },
+            image: { sheet = .image($0, $1) },
             once: { sheet = .onceImage($0) },
             video: { sheet = .videoPlay($0) },
             share: { sheet = .share($0) },
             addTodo: { dialog = .addTodo($0) }
         )
+    }
+
+    /// Her gunun ilk mesajinin anahtarlari.
+    var dayStarts: Set<String> {
+        var out = Set<String>()
+        var last = ""
+        for m in shown {
+            let title = dayTitle(m.createdAt)
+            if title != last { out.insert(m.key); last = title }
+        }
+        return out
     }
 
     var messageList: some View {
@@ -227,7 +240,9 @@ struct ChatView: View {
                             .cornerRadius(10)
                             .padding(8)
                     }
+                    let starts = dayStarts
                     ForEach(shown) { m in
+                        if starts.contains(m.key) { DayChip(ms: m.createdAt) }
                         Bubble(msg: m, actions: actions).id(m.key)
                     }
                     Color.clear.frame(height: 1).id("bottom")
@@ -417,6 +432,7 @@ struct ChatView: View {
                     edit: { reply = nil; editing = m; draft = m.text; closeDialog() },
                     forward: { dialog = .forward(m) },
                     delete: { dialog = .confirmDelete(m) },
+                    download: { f in closeDialog(); download(f) },
                     close: closeDialog
                 )
             case .confirmDelete(let m):
@@ -471,14 +487,46 @@ struct ChatView: View {
             DocumentPicker { picked($0) }
         case .note:
             CameraPicker(mode: .note) { url, _ in videoNote(url) }.ignoresSafeArea()
-        case .image(let img):
-            ImageViewer(image: img)
+        case .image(let img, let f):
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer()
+                    MTextButton(title: "İndir") {
+                        sheet = nil
+                        download(f)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                ImageViewer(image: img)
+            }
+        case .export(let url):
+            ExportPicker(url: url)
         case .onceImage(let img):
             OnceViewer(image: img) { sheet = nil }
         case .videoPlay(let url):
-            VideoViewer(url: url)
+            Downloadable(url: url, video: true) { VideoViewer(url: url) }
         case .share(let url):
-            FilePreview(url: url)
+            Downloadable(url: url) { FilePreview(url: url) }
+        }
+    }
+
+    /// Fotograf ve video galeriye, diger dosyalar secilen klasore.
+    func download(_ f: FileInfo) {
+        Task { @MainActor in
+            do {
+                let url = try await store.fetchFile(chatId, f)
+                let video = f.mime.hasPrefix("video/")
+                if video || f.mime.hasPrefix("image/") {
+                    saveToGallery(url, video: video) { ok in
+                        if ok { store.notice = "Galeriye kaydedildi." } else { sheet = .export(url) }
+                    }
+                } else {
+                    sheet = .export(url)
+                }
+            } catch {
+                store.fail(error)
+            }
         }
     }
 

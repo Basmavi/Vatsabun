@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -120,6 +121,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
     var editing by remember { mutableStateOf<Msg?>(null) }
     var menuFor by remember { mutableStateOf<Msg?>(null) }
     var confirmDelete by remember { mutableStateOf<Msg?>(null) }
+    val download = rememberDownloader()
     var showAttach by remember { mutableStateOf(false) }
     var showGif by remember { mutableStateOf(false) }
     var showPoll by remember { mutableStateOf(false) }
@@ -289,14 +291,19 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
             reverseLayout = true,
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
         ) {
-            items(rev, key = { it.key }) { m ->
-                MsgBubble(
-                    chat, m,
-                    onFile = { if (it.dur > 0) playVoice(it) else openFile(it) },
-                    onRetry = { Repo.retry(chatId, m) },
-                    onMenu = { menuFor = m },
-                    onJump = { jumpTo(it) },
-                )
+            itemsIndexed(rev, key = { _, m -> m.key }) { i, m ->
+                // Column şart: ters listede aynı öğenin parçaları da ters dizilir
+                Column(Modifier.fillMaxWidth()) {
+                    // liste ters: i + 1 bir önceki (daha eski) mesajdır
+                    if (i == rev.lastIndex || !sameDay(rev[i + 1].createdAt, m.createdAt)) DayChip(m.createdAt)
+                    MsgBubble(
+                        chat, m,
+                        onFile = { if (it.dur > 0) playVoice(it) else openFile(it) },
+                        onRetry = { Repo.retry(chatId, m) },
+                        onMenu = { menuFor = m },
+                        onJump = { jumpTo(it) },
+                    )
+                }
             }
             item {
                 if (Repo.hasMore[chatId] == true) {
@@ -552,6 +559,16 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onInfo: () -> Unit) {
                         }
                     }
                     if (m.id > 0) item(G.REPLY, "Yanıtla") { editing = null; replyTo = m }
+                    val f = m.file
+                    if (f != null && f.id.isNotEmpty() && !m.deleted && !m.once && !m.undecryptable) {
+                        item(G.DOWNLOAD, "İndir") {
+                            Repo.scope.launch {
+                                Repo.notice = "İndiriliyor…"
+                                try { download(Repo.fetchFile(chatId, f), f.name, f.mime) }
+                                catch (e: Exception) { Repo.notice = errorText(e) }
+                            }
+                        }
+                    }
                     if (m.text != null) item(G.COPY, "Kopyala") { clipboard.setText(AnnotatedString(m.text)); Repo.notice = "Kopyalandı." }
                     if (mine && m.id > 0 && m.text != null && !m.special) item(G.EDIT, "Düzenle") { replyTo = null; editing = m; input = m.text }
                     if (m.id > 0 && m.text != null && !m.deleted) {
@@ -729,6 +746,20 @@ private fun ReactionChip(m: Msg, onMenu: () -> Unit) {
         Row(Modifier.padding(horizontal = 7.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             for ((e, l) in groups) Text(e, fontSize = 13.sp)
             if (rs.size > 1) { Spacer(Modifier.width(3.dp)); Text(rs.size.toString(), fontSize = 12.sp, color = Color.White) }
+        }
+    }
+}
+
+/** Günün ilk mesajının üstündeki tarih etiketi (Bugün, Dün, 22 Aralık 2026). */
+@Composable
+private fun DayChip(ms: Long) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+        Surface(shape = RoundedCornerShape(10.dp), color = bubbleIn(), shadowElevation = 1.dp) {
+            Text(
+                fmtDay(ms), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                color = readableOn(bubbleIn()).copy(alpha = 0.75f),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            )
         }
     }
 }

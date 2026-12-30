@@ -224,3 +224,11 @@ Oturum anahtarları Anahtarlık'ta saklanır; Anahtarlık çalışmazsa uygulama
 - Firefox motoru yalnız 64 bit ARM telefonlarda çalışır; 32 bit telefonda HTML'in kaynağı gösterilir.
 - Motor yüzünden APK çok büyür; ilk güncellemeyi Wi-Fi'de indir.
 - iOS'ta Firefox motoru yoktur; dosyalar Apple'ın önizlemesiyle uygulama içinde açılır.
+
+## 2.9: indirme, tarih, rehber
+
+- Sunucuda yeni bir adres var (`/api/contacts/match`). Zip açıldıktan sonra Render'ın yeniden yayınladığını kontrol et; etmediyse "Manual Deploy" de.
+- Rehber: Ayarlar > Profil ve gizlilik > "Rehberi kullan". Eşleşme, karşıdaki kişinin hesabındaki telefon (son 10 hane) ya da e-posta rehberinde varsa olur.
+- İsim verme: kişi bilgisinde "İsim ver"; grupta üyenin üstüne dokun. İsimler yalnız o telefonda durur; uygulama silinirse gider.
+- Yanıtlarda karşıya her zaman hesap adı gider, senin verdiğin isim gitmez.
+- Android'de indirilenler "İndirilenler/VatsaBun" klasörüne, iOS'ta fotoğraf ve video galeriye, diğerleri seçtiğin klasöre kaydedilir.

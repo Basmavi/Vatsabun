@@ -30,7 +30,7 @@ struct StatusGroup: Identifiable {
 
     init(_ j: JSON) {
         id = j.str("userId")
-        name = j.str("name")
+        name = Names.show(j.str("userId"), j.str("name"))
         items = j.list("items").map { StatusItem($0) }
     }
 
