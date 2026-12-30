@@ -90,6 +90,8 @@ dependencies {
     for (m in listOf("camera-camera2", "camera-lifecycle", "camera-video", "camera-view")) {
         implementation("androidx.camera:$m:1.3.4")  // yuvarlak video mesajı
     }
+    // CameraX ListenableFuture döndürür; bu sınıf derleme sırasında da görünsün diye Guava açıkça eklenir
+    implementation("com.google.guava:guava:33.3.1-android")
     implementation("com.google.zxing:core:3.5.3")                    // QR üretme
     // GeckoView kendi içinde org.webrtc taşıyor; çakışmasın diye paket adı livekit.org.webrtc olan sürüm
     implementation("io.github.webrtc-sdk:android-prefixed:144.7559.15")  // sesli/görüntülü arama (WebRTC)
