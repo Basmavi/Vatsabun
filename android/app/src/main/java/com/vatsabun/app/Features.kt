@@ -273,6 +273,7 @@ object ChatLock {
         load()
         locked = if (on) locked + id else locked - id
         Store.putString("locked_chats", locked.joinToString(","))
+        if (on) Media.hideChat(id)
     }
 }
 

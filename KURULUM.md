@@ -236,3 +236,13 @@ Oturum anahtarları Anahtarlık'ta saklanır; Anahtarlık çalışmazsa uygulama
 ### Derleme düzeltmesi: `checkDebugDuplicateClasses`
 
 Firefox motoru (GeckoView) kendi WebRTC sınıflarını da taşıdığı için aramalardaki WebRTC kütüphanesiyle çakışıyordu. Aramalar artık paket adı `livekit.org.webrtc` olan sürümü kullanıyor. `vatsabun.yml` değişmedi. Güncellemeden sonra sesli, görüntülü ve ekran paylaşımlı aramayı bir kez deneyin.
+
+## 2.9.1: dosya düzeni (Android)
+
+- Bakılan dosyalar: `Android/media/com.vatsabun.app/VatsaBun/<hesap>/Media/<tür>` (kendi gönderdikleriniz `Sent` alt klasöründe). `.nomedia` sayesinde galeride görünmez.
+- İndirilenler: telefonun kök dizinindeki `VatsaBun` klasörü. İlk indirmede "Tüm dosyalara erişim" izni sorulur; verilmezse `İndirilenler/VatsaBun` kullanılır. İzin sonradan Ayarlar > Veri ve kalite > Depolama'dan açılabilir.
+- Tek seferlik fotoğraflar klasöre yazılmaz. Kilitli sohbet ve kaybolan mesaj dosyaları uygulamanın gizli alanında kalır. Herkesten silinen mesajın kopyası, uygulama silindiğini öğrenince kaldırılır (indirdikleriniz kalır).
+- Çıkış yapmak klasörü silmez; hesabı silmek o hesabın klasörünü siler.
+- Klasördeki dosyalar şifresizdir: dosya erişimi olan uygulamalar görebilir.
+- `Databases` / `Backups` klasörü yoktur, çünkü mesajlar telefonda veritabanında değil sunucuda şifreli durur.
+

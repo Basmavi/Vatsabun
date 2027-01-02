@@ -349,6 +349,7 @@ object Repo {
         val email = me?.email ?: return
         val secret = withContext(Dispatchers.Default) { Crypto.authSecret(email, password) }
         withContext(io) { Api.request("DELETE", "/api/me", JSONObject().put("password", secret)) }
+        Media.wipeAccount(app)
         logout("Hesabın silindi.")
     }
 
@@ -614,6 +615,7 @@ object Repo {
     }
 
     private fun upsert(chatId: String, m: Msg) {
+        if (m.deleted && m.id > 0) Media.forget(m.id)
         val list = messages[chatId] ?: emptyList()
         val i = list.indexOfFirst { (m.id != 0 && it.id == m.id) || (m.clientId != null && it.clientId == m.clientId) }
         val out = if (i >= 0) list.toMutableList().also { it[i] = m } else list + m
@@ -1048,15 +1050,16 @@ object Repo {
     suspend fun fetchFile(chatId: String, f: FileInfo): File {
         val c = chatOf(chatId) ?: throw IllegalStateException("Sohbet bulunamadı")
         val key = chatKey(c) ?: throw IllegalStateException("Sohbet anahtarı yok")
-        val dir = File(app.cacheDir, "dl").apply { mkdirs() }
-        val safe = f.name.replace(Regex("[^\\p{L}\\p{N}._-]"), "_").take(60)
-        val out = File(dir, "${f.id.take(8)}_$safe")
+        val out = Media.target(app, chatId, f)
         if (out.exists() && out.length() == f.size) return out
         return withContext(io) {
             val blob = Api.request("GET", "/api/files/${f.id}").bytes
             if (Crypto.sha512Hex(blob) != f.sha) throw IllegalStateException("Dosya özeti (SHA-512) uyuşmuyor, dosya bozulmuş.")
             val plain = Crypto.decryptFile(key, chatId, blob)
-            out.writeBytes(plain)
+            // yarım dosya kalmasın: önce geçici dosyaya yazılır
+            val part = File(out.parentFile, out.name + ".part")
+            part.writeBytes(plain)
+            if (!part.renameTo(out)) { part.copyTo(out, overwrite = true); part.delete() }
             out
         }
     }

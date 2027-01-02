@@ -19,7 +19,7 @@ android {
         targetSdk = 34
         // Zamana bağlı: workflow sayacı sıfırlansa bile sürüm kodu hep artar (aksi halde "paket geçersiz" / düşürme hatası olur)
         versionCode = (System.currentTimeMillis() / 60000L).toInt()
-        versionName = "2.9"
+        versionName = "2.9.1"
         // yalnız gerçek telefon mimarileri; Firefox motoru 64 bit ARM için
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"${prop("SERVER_URL", "https://vatsabun.example.com")}\"")

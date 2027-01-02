@@ -177,6 +177,7 @@ fun InfoTab() {
                         }
                         "calls" -> CallSettings()
                         "data" -> {
+                            StorageSection()
                             SectionTitle("ARAMA KALİTESİ VE VERİ")
                             var callQ by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Store.callQuality) }
                             var saver by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Store.dataSaver) }
